@@ -71,6 +71,31 @@ configMap:
 
 externalSecret:
   enabled: false
-  secretStoreName: cluster-secret-store
+  secretStoreName: clusters-secret-store
   refreshInterval: 1h
   remoteSecretName: ""
+
+
+ingress:
+  enabled: false
+  className: alb
+  host: ""
+  path: ""
+  pathType: Prefix
+
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+
+    alb.ingress.kubernetes.io/target-type: ip
+
+    alb.ingress.kubernetes.io/listen-ports: |
+      [
+        {"HTTP":80},
+        {"HTTPS":443}
+      ]
+
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+
+    alb.ingress.kubernetes.io/group.name: api
+
+    alb.ingress.kubernetes.io/certificate-arn: ""  

@@ -42,3 +42,9 @@ readinessProbe:
 livenessProbe:
   httpGet:
     path: /api/auth/health   
+
+ingress:
+  enabled: true
+  host: api-dev.vauras.xyz
+  path: /api/auth
+  pathType: Prefix    

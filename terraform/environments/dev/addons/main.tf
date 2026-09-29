@@ -16,6 +16,14 @@ data "terraform_remote_state" "eks" {
 }
 
 #===================================================================================================
+#
+
+locals {
+  aws_load_balancer_controller_version = "3.5.0"
+}
+
+#=====================================================================================================
+
 
 # READING REMOTE STATE OF SECRETS-MANAGER
 # (needed to scope ESO's IAM policy to the actual app-secrets ARN,
@@ -98,6 +106,8 @@ resource "helm_release" "metrics_server" {
 
   chart = "metrics-server"
 
+  version = "3.14.0"
+
   namespace = "kube-system"
 
   create_namespace = false 
@@ -113,6 +123,8 @@ resource "helm_release" "aws_load_balancer_controller" {
   repository = "https://aws.github.io/eks-charts"
 
   chart = "aws-load-balancer-controller"
+
+  version    = local.aws_load_balancer_controller_version
 
   namespace = "kube-system"
 
@@ -155,6 +167,8 @@ resource "helm_release" "cluster_autoscaler" {
   repository = "https://kubernetes.github.io/autoscaler"
 
   chart = "cluster-autoscaler"
+
+  version = "9.54.0"
   
   namespace = "kube-system"
 
@@ -198,6 +212,8 @@ resource "helm_release" "external_dns" {
   repository = "https://kubernetes-sigs.github.io/external-dns/"
 
   chart = "external-dns"
+
+  version = "1.22.0"
 
   namespace = "kube-system"
 
@@ -268,6 +284,8 @@ resource "helm_release" "external_secrets" {
   repository = "https://charts.external-secrets.io"
 
   chart = "external-secrets"
+
+  version = "2.8.0"
 
   namespace = "kube-system"
 

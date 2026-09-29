@@ -29,6 +29,7 @@ resource "aws_cloudfront_distribution" "this" {
 
     domain_name = var.s3_bucket_regional_domain_name
     origin_id = var.s3_bucket_id
+    origin_path = "/current"
     origin_access_control_id = aws_cloudfront_origin_access_control.this.id 
   }
 

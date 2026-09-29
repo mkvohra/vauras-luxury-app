@@ -43,3 +43,9 @@ readinessProbe:
 livenessProbe:
   httpGet:
     path: /api/cart/health   
+
+ingress:
+  enabled: true
+  host: api-dev.vauras.xyz
+  path: /api/cart
+  pathType: Prefix

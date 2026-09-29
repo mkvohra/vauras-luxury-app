@@ -1,0 +1,454 @@
+
+name: frontend-rollback
+
+# =====================================================================
+# PURPOSE
+#
+# This workflow rolls the frontend back to an EXISTING immutable
+# frontend release.
+#
+# It does NOT:
+#
+#   - checkout source code
+#   - install Node.js
+#   - install npm dependencies
+#   - run the frontend build
+#   - recreate the artifact
+#
+# Instead:
+#
+#   releases/<known-good-sha>/
+#                |
+#                v
+#             current/
+#                |
+#                v
+#             CloudFront
+#
+# =====================================================================
+
+
+on:
+  workflow_dispatch:
+
+    inputs:
+
+      requested_environment:
+        description: "Environment to roll back (dev or prod)"
+        required: true
+        type: choice
+        options:
+          - dev
+          - prod
+
+      release_sha:
+        description: "Existing frontend release commit SHA to restore"
+        required: true
+        type: string
+
+
+# =====================================================================
+# GLOBAL PERMISSIONS
+#
+# The reusable detection workflow only needs repository read access.
+#
+# The actual deployment job explicitly receives id-token: write.
+# =====================================================================
+
+permissions:
+  contents: read
+
+
+jobs:
+
+  # ===================================================================
+  # DETECT
+  #
+  # We reuse the existing detection workflow only to obtain the
+  # environment-specific AWS/account/role information.
+  #
+  # No source-change detection is used to decide whether rollback
+  # should happen.
+  # ===================================================================
+
+  detect:
+    uses: ./.github/workflows/reusable-workflow.yml
+
+    with:
+      requested_environment: ${{ inputs.requested_environment }}
+
+
+  # ===================================================================
+  # ROLLBACK
+  # ===================================================================
+
+  rollback:
+    needs: detect
+
+    runs-on: ubuntu-latest
+
+    # ---------------------------------------------------------------
+    # Protected GitHub Environment
+    #
+    # For production this should be the same protected "prod"
+    # environment used by the normal frontend deployment.
+    # ---------------------------------------------------------------
+
+    environment: ${{ needs.detect.outputs.environment }}
+
+    permissions:
+      contents: read
+      id-token: write
+
+    # ---------------------------------------------------------------
+    # Prevent two frontend deployments/rollbacks from modifying
+    # current/ at the same time.
+    # ---------------------------------------------------------------
+
+    concurrency:
+      group: frontend-deploy-${{ needs.detect.outputs.environment }}
+      cancel-in-progress: false
+
+
+    steps:
+
+      # ===============================================================
+      # CONFIGURE AWS CREDENTIALS
+      #
+      # We do NOT need the Terraform read role here.
+      #
+      # The release SHA is supplied explicitly by the operator.
+      #
+      # The frontend deployment role already has the permissions
+      # required to:
+      #
+      #   - inspect releases/
+      #   - read release objects
+      #   - write current/
+      #   - invalidate CloudFront
+      # ===============================================================
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ needs.detect.outputs.frontend_role_arn }}
+          aws-region: ${{ needs.detect.outputs.aws_region }}
+
+
+      # ===============================================================
+      # VALIDATE RELEASE SHA
+      #
+      # A release ID is a Git commit SHA.
+      #
+      # We only accept hexadecimal characters here so that the value
+      # cannot become an unexpected S3 path.
+      # ===============================================================
+
+      - name: Validate release SHA
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$RELEASE_SHA" ]; then
+            echo "::error::release_sha cannot be empty."
+            exit 1
+          fi
+
+          case "$RELEASE_SHA" in
+            *[!a-fA-F0-9]*)
+              echo "::error::release_sha must contain only hexadecimal characters."
+              exit 1
+              ;;
+          esac
+
+          echo "Rollback release SHA: $RELEASE_SHA"
+
+
+      # ===============================================================
+      # LOAD FRONTEND TERRAFORM OUTPUTS
+      #
+      # We still need:
+      #
+      #   bucket_name
+      #   cloudfront_distribution_id
+      #   frontend_base_url
+      #
+      # Terraform remains the source of truth for these infrastructure
+      # resources.
+      #
+      # We use the Terraform read role only for this step.
+      # ===============================================================
+
+      - name: Configure AWS credentials (Terraform read role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ needs.detect.outputs.terraform_plan_role_arn }}
+          aws-region: ${{ needs.detect.outputs.aws_region }}
+
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+
+      - name: Fetch frontend deployment targets
+        id: frontend_targets
+        env:
+          ENVIRONMENT: ${{ needs.detect.outputs.environment }}
+        run: |
+          set -euo pipefail
+
+          dir="terraform/environments/${ENVIRONMENT}/frontend"
+
+          if [ ! -d "$dir" ]; then
+            echo "::error::Frontend Terraform root does not exist: $dir"
+            exit 1
+          fi
+
+          cd "$dir"
+
+          terraform init \
+            -input=false \
+            -no-color
+
+          bucket_name="$(terraform output -raw bucket_name)"
+          cloudfront_distribution_id="$(terraform output -raw cloudfront_distribution_id)"
+          frontend_base_url="$(terraform output -raw frontend_base_url)"
+
+          if [ -z "$bucket_name" ]; then
+            echo "::error::Terraform output 'bucket_name' is empty."
+            exit 1
+          fi
+
+          if [ -z "$cloudfront_distribution_id" ]; then
+            echo "::error::Terraform output 'cloudfront_distribution_id' is empty."
+            exit 1
+          fi
+
+          if [ -z "$frontend_base_url" ]; then
+            echo "::error::Terraform output 'frontend_base_url' is empty."
+            exit 1
+          fi
+
+          {
+            echo "bucket_name=$bucket_name"
+            echo "cloudfront_distribution_id=$cloudfront_distribution_id"
+            echo "frontend_base_url=$frontend_base_url"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Frontend deployment targets loaded successfully."
+
+
+      # ===============================================================
+      # SWITCH BACK TO FRONTEND DEPLOYMENT ROLE
+      #
+      # Terraform read is now complete.
+      # ===============================================================
+
+      - name: Configure AWS credentials (frontend deployment role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ needs.detect.outputs.frontend_role_arn }}
+          aws-region: ${{ needs.detect.outputs.aws_region }}
+
+
+      # ===============================================================
+      # VERIFY RELEASE EXISTS
+      #
+      # We require both:
+      #
+      #   releases/<SHA>/index.html
+      #   releases/<SHA>/release.json
+      #
+      # before doing anything to current/.
+      # ===============================================================
+
+      - name: Verify rollback release exists
+        env:
+          BUCKET_NAME: ${{ steps.frontend_targets.outputs.bucket_name }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          set -euo pipefail
+
+          RELEASE_PREFIX="releases/${RELEASE_SHA}"
+
+          aws s3api head-object \
+            --bucket "$BUCKET_NAME" \
+            --key "${RELEASE_PREFIX}/index.html"
+
+          aws s3api head-object \
+            --bucket "$BUCKET_NAME" \
+            --key "${RELEASE_PREFIX}/release.json"
+
+          echo "Rollback release exists:"
+          echo "${RELEASE_PREFIX}/"
+
+
+      # ===============================================================
+      # VERIFY RELEASE ENVIRONMENT
+      #
+      # This prevents accidentally promoting a dev artifact into prod
+      # or a prod artifact into dev.
+      #
+      # release.json was created by frontend.yml when the release was
+      # originally built.
+      # ===============================================================
+
+      - name: Verify release metadata
+        env:
+          BUCKET_NAME: ${{ steps.frontend_targets.outputs.bucket_name }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          ENVIRONMENT: ${{ needs.detect.outputs.environment }}
+        run: |
+          set -euo pipefail
+
+          RELEASE_PREFIX="releases/${RELEASE_SHA}"
+
+          aws s3 cp \
+            "s3://${BUCKET_NAME}/${RELEASE_PREFIX}/release.json" \
+            "$RUNNER_TEMP/release.json"
+
+          RELEASE_ENVIRONMENT="$(jq -r '.environment // empty' "$RUNNER_TEMP/release.json")"
+          RELEASE_COMMIT_SHA="$(jq -r '.commit_sha // empty' "$RUNNER_TEMP/release.json")"
+
+          if [ -z "$RELEASE_ENVIRONMENT" ]; then
+            echo "::error::Release metadata does not contain an environment."
+            exit 1
+          fi
+
+          if [ -z "$RELEASE_COMMIT_SHA" ]; then
+            echo "::error::Release metadata does not contain commit_sha."
+            exit 1
+          fi
+
+          if [ "$RELEASE_ENVIRONMENT" != "$ENVIRONMENT" ]; then
+            echo "::error::Release belongs to environment '$RELEASE_ENVIRONMENT',"
+            echo "::error::but rollback targets environment '$ENVIRONMENT'."
+            exit 1
+          fi
+
+          if [ "$RELEASE_COMMIT_SHA" != "$RELEASE_SHA" ]; then
+            echo "::error::Release metadata SHA does not match requested SHA."
+            echo "::error::Metadata SHA: $RELEASE_COMMIT_SHA"
+            echo "::error::Requested SHA: $RELEASE_SHA"
+            exit 1
+          fi
+
+          echo "Release metadata verified."
+          echo "Environment: $RELEASE_ENVIRONMENT"
+          echo "Commit SHA: $RELEASE_COMMIT_SHA"
+
+
+      # ===============================================================
+      # PROMOTE EXISTING RELEASE
+      #
+      # NO BUILD HAPPENS.
+      #
+      # We copy the already-built release into current/.
+      #
+      # We deliberately DO NOT use --delete.
+      #
+      # Old hashed assets remain available for any cached old
+      # index.html that may still exist during CloudFront propagation.
+      # ===============================================================
+
+      - name: Promote rollback release to current
+        env:
+          BUCKET_NAME: ${{ steps.frontend_targets.outputs.bucket_name }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          set -euo pipefail
+
+          RELEASE_PREFIX="releases/${RELEASE_SHA}"
+
+          aws s3 sync \
+            "s3://${BUCKET_NAME}/${RELEASE_PREFIX}/" \
+            "s3://${BUCKET_NAME}/current/" \
+            --exclude "index.html" \
+            --exclude "release.json"
+
+          echo "Rollback assets promoted."
+
+          # -------------------------------------------------------------
+          # index.html is the active application shell.
+          #
+          # It is copied separately so we can explicitly control its
+          # caching behavior.
+          # -------------------------------------------------------------
+
+          aws s3 cp \
+            "s3://${BUCKET_NAME}/${RELEASE_PREFIX}/index.html" \
+            "s3://${BUCKET_NAME}/current/index.html" \
+            --content-type "text/html" \
+            --cache-control "no-cache, no-store, must-revalidate"
+
+          echo "Rollback index.html promoted."
+
+
+      # ===============================================================
+      # CLOUDFRONT INVALIDATION
+      #
+      # This tells CloudFront to stop serving the previous cached
+      # frontend.
+      # ===============================================================
+
+      - name: Invalidate CloudFront
+        env:
+          DISTRIBUTION_ID: ${{ steps.frontend_targets.outputs.cloudfront_distribution_id }}
+        run: |
+          set -euo pipefail
+
+          invalidation_id="$(
+            aws cloudfront create-invalidation \
+              --distribution-id "$DISTRIBUTION_ID" \
+              --paths "/*" \
+              --query 'Invalidation.Id' \
+              --output text
+          )"
+
+          echo "CloudFront invalidation created: $invalidation_id"
+
+
+      # ===============================================================
+      # VERIFY ROLLBACK
+      #
+      # Verify:
+      #
+      #   1. current/index.html exists
+      #   2. public frontend responds
+      #
+      # We don't rebuild anything because the artifact itself was
+      # already verified before promotion.
+      # ===============================================================
+
+
+      - name: Verify rollback
+        env:
+          BUCKET_NAME: ${{ steps.frontend_targets.outputs.bucket_name }}
+          FRONTEND_BASE_URL: ${{ steps.frontend_targets.outputs.frontend_base_url }}
+        run: |
+          set -euo pipefail
+
+          echo "Verifying current frontend."
+
+          aws s3api head-object \
+            --bucket "$BUCKET_NAME" \
+            --key "current/index.html"
+
+          echo "current/index.html exists."
+
+          echo "Verifying public frontend endpoint."
+
+          curl \
+            --fail \
+            --silent \
+            --show-error \
+            --location \
+            --max-time 30 \
+            "${FRONTEND_BASE_URL}/"
+
+          echo
+          echo "Frontend rollback verified successfully."
+          echo "Restored release: ${{ inputs.release_sha }}"

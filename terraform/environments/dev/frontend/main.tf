@@ -79,10 +79,11 @@ module "cloudfront" {
 
   project_name = var.project_name
   environment = var.environment
-  domain_name = var.domain_name
+  domain_name = "${var.frontend_subdomain}.${var.domain_name}"
   certificate_arn = module.cloudfront_acm.certificate_arn
   s3_bucket_id = module.s3.bucket_id
   s3_bucket_arn = module.s3.bucket_arn
   s3_bucket_regional_domain_name = module.s3.regional_domain_name
 
 }
+

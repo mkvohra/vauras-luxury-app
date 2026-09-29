@@ -31,7 +31,7 @@ app_namespaces = [
   "cart"
 ]
 
-cluster_version = "1.33"
+cluster_version = "1.35"
 
 node_instance_types = [
   "t3.medium"

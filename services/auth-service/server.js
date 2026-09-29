@@ -57,7 +57,7 @@ app.get("/api/auth/health", (req, res) => {
 
 // test route
 app.get("/", (req, res) => {
-  res.send("Auth Service is running and hello from docker!!");
+  res.send("Auth Service is running !!");
 });
 
 

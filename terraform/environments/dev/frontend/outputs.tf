@@ -41,3 +41,12 @@ output "cloudfront_certificate_arn" {
 output "alb_certificate_arn" {
   value = module.alb_acm.certificate_arn
 }
+
+output "api_base_url" {
+  value = "https://${var.api_subdomain}.${var.domain_name}"
+}
+
+output "frontend_base_url" {
+  value = "https://${var.frontend_subdomain}.${var.domain_name}"
+}
+

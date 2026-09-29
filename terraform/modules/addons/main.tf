@@ -1,8 +1,15 @@
+
+locals {
+  aws_load_balancer_controller_version = "3.5.0"
+}
+
+
 #AWS LOAD BALANCER CONTROLLER POLICY (importing from github)
 
 data "http" "aws_lb_controller_policy" {
-  url = "https://raw.githubusercontent.com/kubernetes-sigs/aws-load-balancer-controller/main/docs/install/iam_policy.json"  
+  url = "https://raw.githubusercontent.com/kubernetes-sigs/aws-load-balancer-controller/v${local.aws_load_balancer_controller_version}/docs/install/iam_policy.json"
 }
+
 
 # CREATING IAM POLICY (naming the above permission policy)
 

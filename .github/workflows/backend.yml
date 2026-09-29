@@ -1,0 +1,534 @@
+name: Backend Services (auth-service / cart-service)
+
+# Trigger rules (same shape as infra.yml, for consistency):
+# PR: feature -> dev/main  => build only  (validate the Dockerfile
+#                             builds - no push, no AWS creds needed
+#                             at all for this)
+#push (merge): -> dev      => build + push + deploy (dev)
+#push (merge): -> main     => nothing (no app deploy tied to merging
+#                          => into main - matches infra.yml's reasoning)
+#tag vX.Y.Z pushed         => build + push + deploy (prod, manual approval)
+# workflow_dispatch        => build + push + deploy (dev or prod. per inputs)
+#
+#
+#Secrets are NOT fetched here = External Secrets Operator handles that
+# entirely inside the cluster (see terraform/modules/addons's ESO setup) .
+# This workflow never touched secret manager.
+#
+#
+# Namespaces are pre-created by Terraform (dev/addons's kubernetes_namespace_v1
+# resources) - `helm upgrade` below uses --namespace without --create-namespace,
+#
+#
+# since the deployment role's AmazonEKSEditPolicy can't create namespaces.
+# 
+#
+# auth-service and cart-service deploy INDEPENDENTLY: changed_backend_services
+# (from reusable-workflow.yml) already only lists services that actually
+# changed, so tha matrix strategy naturally deploy only what's needed.
+#
+# Rollback uses `helm upgrade --atomic -wait` rather than a hand-rolled
+# `kubectl rollout status ` + `helm rollback` - Helm's own atomaic flag
+# already waits for the rollout and automatically rolls back to the
+# previous release on failure, using better-tested logic than a custom
+# script would.
+#
+# NOTE ON TRIGGERS: deliberately no `paths:` filter, same reasoning as 
+# infra.yml - a path filter could silently skip reusable-workflow.yml's
+# tag validation on a tag push that happens not to touch services/**.
+# `detect` is cheap and has_backend_changes (real git diff) gates the
+# expensive jobs below.
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      requested_environment:
+        description: "Target environment (dev or prod)"
+        required: true
+        type: choice
+        options: [dev, prod] 
+      since_sha:
+        description: "[dev only] Optional baseline commit SHA to diff against"
+        required: false
+        type: string
+      deployment_sha:
+        description: "[dev only] Optional commit SHA to deploy . Defaults to the triggering commit."
+        required: false
+        type: string
+      deployment_tag:
+        description: "[prod only] Production release tag to deploy, e.g. v2.3.0. Required for manual prod runs."
+        required: false
+        type: string
+      since_tag:
+        description: "[prod only] Optional production release tag to compare against. Defaults to the previous release."
+        required: false
+        type: string
+        
+permissions:
+  contents: read
+
+jobs:
+  # =======================================================================
+  # DETECTION - no AWS calls, no environment, free to run on every trigger
+  # =======================================================================
+
+  detect: 
+    uses: ./.github/workflows/reusable-workflow.yml
+    with:
+      requested_environment: ${{ inputs.requested_environment }}
+      since_sha: ${{ inputs.since_sha }}
+      deployment_sha: ${{ inputs.deployment_sha }}
+      deployment_tag: ${{ inputs.deployment_tag }}
+      since_tag: ${{ inputs.since_tag }} 
+      
+  # ---------------------------------------------------------------------
+  # BUILD - PR only. Validates the Dockerfile actually builds. No push,
+  # no AWS credentials at all - a plain `docker build` needs none (both
+  # base images, node:20 and nginx:alpine, are public).
+  # ---------------------------------------------------------------------
+  build:
+    needs: detect
+    if: |
+      needs.detect.outputs.has_backend_changes == 'true' && 
+      needs.detect.outputs.trigger_type == 'pull_request'  
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.detect.outputs.changed_backend_services) }}
+    steps:
+      - name: Checkout target commit
+        uses: actions/checkout@v4
+        with: 
+          ref: ${{ needs.detect.outputs.sha_after }}
+          
+      - name: Docker build (validate only, no push)
+        run: |
+          set -euo pipefail
+          docker build \
+            -f "services/${{ matrix.service }}/dockerfile" \
+            -t "${{ matrix.service }}:pr-check" \
+            "services/${{ matrix.service }}"
+
+      - name: Setup Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+        
+      - name: Helm lint (validate chart and service values)
+        run: |
+          set -euo pipefail
+          
+          case "${{ matrix.service }}" in
+            auth-service)
+              values_file="helm/values/auth/values-dev.yaml"
+              ;;
+            cart-service)
+              values_file="helm/values/cart/values-dev.yaml"
+              ;;
+            *)
+              echo "ERROR: unsupported backend service: ${{ matrix.service }}" >&2
+              exit 1
+              ;;
+          esac
+          
+          helm lint helm/common-chart \
+            -f "$values_file"
+              
+  # ---------------------------------------------------------------------
+  # DEPLOY - push -> dev, tag -> prod, or workflow_dispatch. Gated by the
+  # protected dev/prod GitHub Environment (manual approval), same policy
+  # as infra.yml's apply job.
+  # ---------------------------------------------------------------------
+  deploy:
+    needs: detect
+
+    if: |
+      needs.detect.outputs.has_backend_changes == 'true' &&
+      (
+        needs.detect.outputs.trigger_type == 'tag' ||
+        needs.detect.outputs.trigger_type == 'workflow_dispatch' ||
+        (
+          needs.detect.outputs.trigger_type == 'push' &&
+          needs.detect.outputs.environment == 'dev'
+        ) 
+      )
+    
+    runs-on: ubuntu-latest
+
+    # One protected environment = one approval for the backend deployment.
+    # This is also required because the deployment IAM role trust policy
+    # requires the GitHub Environment claim.
+    environment: ${{ needs.detect.outputs.environment }}
+
+    permissions: 
+      contents: read
+      id-token: write
+    
+    concurrency:
+      # one backend deployment owns the environment at a time.
+      # auth-service and cart-service are parallelized INSIDE this job.
+      group: backend-deploy-${{ needs.detect.outputs.environment }}
+      cancel-in-progress: false
+      
+     
+    steps:
+      
+      # ================================================================
+      # CHECKOUT
+      # ================================================================
+      - name: Checkout target commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.detect.outputs.sha_after }}
+
+      # ================================================================
+      # AWS PLAN ROLE
+      #
+      # Only used to read the ECR Terraform output.
+      # No deployment permissions here.
+      # ================================================================
+      - name: Configure AWS credentials (plan role - read Terraform output )
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ needs.detect.outputs.terraform_plan_role_arn }}
+          aws-region: ${{ needs.detect.outputs.aws_region }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with: 
+          terraform_wrapper: false    
+
+      # ================================================================
+      # FETCH ALL ECR REPOSITORY URLS
+      #
+      # We only need to initialize Terraform once now because there is
+      # no service matrix anymore.
+      # ===========================================================================
+      - name: Fetch ECR repository URLs
+        id: ecr
+        env:
+          ENVIRONMENT: ${{ needs.detect.outputs.environment }}
+        run: |
+          set -euo pipefail
+          
+          dir="terraform/environments/${ENVIRONMENT}/ecr"
+
+          cd "$dir"
+
+          terraform init \
+            -input=false \
+            -no-color
+          
+          terraform output -json repository_urls > "$RUNNER_TEMP/repository_urls.json"
+          
+          echo "ECR repository URLs loaded successfully."
+
+      # ================================================================
+      # FETCH ALB CERTIFICATE ARN
+      #
+      # The frontend Terraform root owns the ACM certificate used by
+      # the shared backend ALB.
+      # ================================================================
+
+      - name: Fetch ALB certificate ARN
+        id: alb
+        env:
+          ENVIRONMENT: ${{ needs.detect.outputs.environment }}
+        run: |
+          set -euo pipefail
+
+          dir="terraform/environments/${ENVIRONMENT}/frontend"
+
+          cd "$dir"
+
+          terraform init \
+            -input=false \
+            -no-color
+
+          terraform output -raw alb_certificate_arn \
+            > "$RUNNER_TEMP/alb_certificate_arn.txt"
+
+          echo "ALB certificate ARN loaded successfully."
+    
+
+      # ================================================================
+      # DEPLOYMENT ROLE
+      #
+      # From this point onward:
+      # ECR push
+      # EKS access
+      # Helm
+      #
+      # all use the environment-scoped deployment role.
+      # ================================================================
+      - name: Configure AWS credentials (deployment role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ needs.detect.outputs.deployment_role_arn }}
+          aws-region: ${{ needs.detect.outputs.aws_region }}
+
+      - name: Login to ECR
+        uses: aws-actions/amazon-ecr-login@v2
+        
+      # ================================================================
+      # BUILD + PUSH ALL CHANGED SERVICES IN PARALLEL
+      #
+      # We intentionally wait for ALL image builds/pushes to finish
+      # before starting ANY Helm deployment.
+      # ================================================================
+      - name: Build and push changed backend services
+        env:
+          SERVICES_JSON: ${{ needs.detect.outputs.changed_backend_services }}
+          IMAGE_TAG: ${{ needs.detect.outputs.image_tag }}
+          REPOSITORY_URLS_FILE: ${{ runner.temp }}/repository_urls.json 
+
+        run: |
+          set -euo pipefail
+          
+          mkdir -p "$RUNNER_TEMP/backend-deploy"
+
+          mapfile -t SERVICES < <(
+            jq -r '.[]' <<< "$SERVICES_JSON"
+          )
+          
+          if [ "${#SERVICES[@]}" -eq 0 ]; then
+            echo "No changed backend services to build."
+            exit 0
+          fi
+          
+          declare -A PIDS=()
+
+          for SERVICE in "${SERVICES[@]}"; do 
+
+            (
+              set -euo pipefail
+
+              REPO_URL="$(
+                jq -r --arg svc "$SERVICE" '.[$svc] // empty' \
+                  "$REPOSITORY_URLS_FILE"
+              )"
+
+              if [ -z "$REPO_URL" ]; then
+                echo "::error::No ECR repository URL found for '${SERVICE}'"
+                exit 1
+              fi
+              
+              echo "Building ${SERVICE}"
+
+              docker build \
+                -f "services/${SERVICE}/dockerfile" \
+                -t "${REPO_URL}:${IMAGE_TAG}" \
+                "services/${SERVICE}"
+               
+              echo "Pushing ${SERVICE}"
+              
+              docker push "${REPO_URL}:${IMAGE_TAG}"
+              
+              echo "Build and push completed for ${SERVICE}"
+
+            ) > "$RUNNER_TEMP/backend-deploy/${SERVICE}.build.log" 2>&1 &
+
+            PIDS["$SERVICE"]=$!
+
+          done  
+
+          BUILD_FAILED=0
+
+          for SERVICE in "${SERVICES[@]}"; do
+            PID="${PIDS[$SERVICE]}"
+
+            if wait "$PID"; then
+              echo "Build/push succeeded: ${SERVICE}"
+            else
+              echo "::error::Build/push failed: ${SERVICE}"
+              cat "$RUNNER_TEMP/backend-deploy/${SERVICE}.build.log"
+              BUILD_FAILED=1
+            fi
+          done
+          
+          if [ "$BUILD_FAILED" -ne 0 ]; then
+            echo "::error::One or more backend image builds/pushes failed."
+            exit 1
+          fi
+          
+      # ================================================================
+      # KUBECONFIG
+      # ================================================================
+      - name: Configure kubeconfig
+        run: |
+          set -euo pipefail
+
+          aws eks update-kubeconfig \
+            --name "${{ needs.detect.outputs.eks_cluster_name }}" \
+            --region "${{ needs.detect.outputs.aws_region }}"
+
+      - name: Setup Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+          
+      # ================================================================
+      # HELM LINT + DEPLOY
+      #
+      # Each service is still independent, but they execute in parallel
+      # inside the single environment-approved job.
+      #
+      # The "helm-started" marker lets the failure-report step distinguish
+      # between:
+      #
+      #   lint failed
+      #
+      # and:
+      #
+      #   helm upgrade actually started and --atomic handled rollback.
+      # ================================================================
+      - name: Deploy changed backend services
+        env: 
+          SERVICES_JSON: ${{ needs.detect.outputs.changed_backend_services }}
+          ENVIRONMENT: ${{ needs.detect.outputs.environment }}
+          IMAGE_TAG: ${{ needs.detect.outputs.image_tag }}
+          REPOSITORY_URLS_FILE: ${{ runner.temp }}/repository_urls.json
+          ALB_CERT_ARN_FILE: ${{ runner.temp }}/alb_certificate_arn.txt
+        run: |
+          set -euo pipefail
+          
+          mkdir -p "$RUNNER_TEMP/backend-deploy"
+
+          mapfile -t SERVICES < <(
+            jq -r '.[]' <<< "$SERVICES_JSON"
+          )
+
+          declare -A PIDS=()
+
+          for SERVICE in "${SERVICES[@]}"; do
+            
+            (
+              set -euo pipefail
+
+              NAMESPACE="${SERVICE%-service}"
+
+              REPO_URL="$(
+                jq -r --arg svc "$SERVICE" '.[$svc] // empty' \
+                  "$REPOSITORY_URLS_FILE"
+              )"
+
+              if [ -z "$REPO_URL" ]; then
+                echo "::error::No ECR repository URL found for '${SERVICE}'"
+                exit 1
+              fi  
+
+              CERT_ARN="$(cat "$ALB_CERT_ARN_FILE")"
+
+              if [ -z "$CERT_ARN" ]; then
+                echo "::error::ALB certificate ARN is empty - check dev/frontend's alb_certificate_arn output"
+                exit 1
+              fi
+
+              VALUES_FILE="helm/values/${NAMESPACE}/values-${ENVIRONMENT}.yaml"
+
+              echo "Linting ${SERVICE}"
+
+              helm lint helm/common-chart \
+                -f helm/common-chart/values.yaml \
+                -f "$VALUES_FILE" \
+                --set image.repository="${REPO_URL}" \
+                --set image.tag="${IMAGE_TAG}" \
+                --set 'ingress.annotations.alb\.ingress\.kubernetes\.io/certificate-arn'="${CERT_ARN}"
+
+              echo "Helm lint succeeded for ${SERVICE}"
+              
+              touch "$RUNNER_TEMP/backend-deploy/${SERVICE}.helm-started"
+
+              echo "Deploying ${SERVICE} to namespace ${NAMESPACE}"
+
+              helm upgrade --install "$NAMESPACE" helm/common-chart \
+                --namespace "$NAMESPACE" \
+                -f helm/common-chart/values.yaml \
+                -f "$VALUES_FILE" \
+                --set image.repository="${REPO_URL}" \
+                --set image.tag="${IMAGE_TAG}" \
+                --set 'ingress.annotations.alb\.ingress\.kubernetes\.io/certificate-arn'="${CERT_ARN}" \
+                --atomic \
+                --wait \
+                --timeout 5m \
+                --no-color
+
+              echo "Deployment completed for ${SERVICE}"
+
+            ) > "$RUNNER_TEMP/backend-deploy/${SERVICE}.helm.log" 2>&1 &
+            
+            PIDS["$SERVICE"]=$!
+          
+          done
+          
+          HELM_FAILED=0
+
+          for SERVICE in "${SERVICES[@]}"; do
+            PID="${PIDS[$SERVICE]}"
+
+            if wait "$PID"; then
+              echo "Helm deployment succeeded: ${SERVICE}"
+            else
+              echo "::error::Helm deployment failed: ${SERVICE}"
+              cat "$RUNNER_TEMP/backend-deploy/${SERVICE}.helm.log"
+              touch "$RUNNER_TEMP/backend-deploy/${SERVICE}.helm-failed"
+              HELM_FAILED=1
+            fi
+          done
+          
+          if [ "$HELM_FAILED" -ne 0 ]; then
+            exit 1
+          fi
+      
+          
+      # ================================================================
+      # FAILURE REPORT
+      #
+      # This runs only when the deployment step failed.
+      # It does NOT claim rollback happened for a service whose Helm
+      # upgrade never started.
+      # ================================================================
+
+      - name: Report deployment failure and atomic rollback status
+        if: failure()
+        env:
+          SERVICES_JSON: ${{ needs.detect.outputs.changed_backend_services }}
+        run: |
+          set -u
+
+          mapfile -t SERVICES < <(
+            jq -r '.[]' <<< "$SERVICES_JSON"
+          )
+
+          for SERVICE in "${SERVICES[@]}"; do
+
+            if [ -f "$RUNNER_TEMP/backend-deploy/${SERVICE}.helm-failed" ]; then
+              echo "::error::Helm deployment failed for '${SERVICE}'. Helm --atomic was enabled and Helm attempted an automatic rollback."
+            elif [ -f "$RUNNER_TEMP/backend-deploy/${SERVICE}.helm-started" ]; then
+              echo "'${SERVICE}' deployed successfully - not affected by this failure."
+            else
+              echo "::error::Helm deployment did not start for '${SERVICE}' (for example, Helm lint may have failed). No Helm rollback was attempted."
+            fi
+
+          done
+
+  # =======================================================================
+  # No-op visibility job
+  # =======================================================================
+  no-changes:
+    needs: detect
+    if: needs.detect.outputs.has_backend_changes == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - name: No backend changes detected
+        run: echo "No backend services were impacted by this change - nothing to build or deploy."
+        

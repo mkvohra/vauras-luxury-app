@@ -451,6 +451,96 @@ resource "aws_eks_access_policy_association" "deployment_edit" {
   depends_on = [aws_eks_access_entry.deployment]
 }
 
+
+#=================================================================================================================================================================
+# TERRAFORM APPLY ROLE - EKS ACCESS
+#
+# The Terraform execution role is used by infra.yml's apply job.
+#
+# Terraform itself manages cluster-level Kubernetes resources such as:
+#   - namespaces
+#   - Helm releases
+#   - ClusterSecretStore
+#   - AWS Load Balancer Controller
+#   - ExternalDNS
+#   - Metrics Server
+#   - Cluster Autoscaler
+#
+# Therefore this role needs cluster-wide Kubernetes administrative access.
+#
+# This is separate from the AWS IAM permissions above:
+#
+#   AWS IAM policy
+#       -> allows the role to call AWS APIs
+#
+#   EKS access entry + access policy
+#       -> allows the authenticated IAM role to act through
+#          the Kubernetes API
+#=================================================================================================================================================================
+
+resource "aws_eks_access_entry" "terraform" {
+
+  cluster_name = var.cluster_name 
+
+  principal_arn = aws_iam_role.terraform.arn 
+
+  type = "STANDARD"
+}
+
+resource "aws_eks_access_policy_association" "terraform_cluster_admin" {
+
+  cluster_name = var.cluster_name
+
+  principal_arn = aws_iam_role.terraform.arn
+
+  policy_arn = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+
+  access_scope {
+    type = "cluster"
+  }
+
+  depends_on = [
+    aws_eks_access_entry.terraform
+  ]
+}
+
+
+#=============================================================================================================================================================================
+# TERRAFORM PLAN ROLE - EKS ACCESS 
+#
+# The plan role must be able to inspect Kubernetes resources so that
+# Terraform/Helm providers can refresh their state during `terraform plan` .
+#
+# It receives read-only EKS access and cannot create/update/delete
+# Kubernetes resources.
+# ====================================================================================================================================================================================
+
+resource "aws_eks_access_entry" "terraform_plan" {
+
+  cluster_name = var.cluster_name
+
+  principal_arn = aws_iam_role.terraform_plan.arn 
+
+  type = "STANDARD"
+}
+
+resource "aws_eks_access_policy_association" "terraform_plan_view" {
+  
+  cluster_name = var.cluster_name
+
+  principal_arn = aws_iam_role.terraform_plan.arn
+
+  policy_arn = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSViewPolicy"
+
+  access_scope {
+    type = "cluster"
+  }
+
+  depends_on = [
+    aws_eks_access_entry.terraform_plan 
+  ]
+}
+
 #=================================================================================================================================================================
 #FRONTEND ROLE - used by frontend.yml
 #Narrow: Only sync THIS environment's frontend bucket, Invalidate Cloudfront.
@@ -462,31 +552,148 @@ resource "aws_iam_role" "frontend" {
   assume_role_policy = data.aws_iam_policy_document.assume_role.json
 }
 
+
+
 data "aws_iam_policy_document" "frontend_permissions" {
 
+  # ================================================================
+  # LIST THE BUCKET
+  #
+  # ListBucket works on the bucket ARN itself, not bucket/*.
+  #
+  # The prefix condition means the deployment role can only list:
+  #
+  #   releases/
+  #   current/
+  #
+  # It cannot use ListBucket to inspect arbitrary prefixes.
+  # ================================================================
+
   statement {
-    #the trailing "-*" covers the random suffix the s3 module appends
-    #to keep the bucket name globally unique
-    sid = "S3SyncAccess"
+    sid = "S3ListFrontendPrefixes"
+
     actions = [
-      "s3:PutObject",
-      "s3:DeleteObject",
       "s3:ListBucket"
     ]
+
     resources = [
-      "arn:aws:s3:::${var.bucket_name}-${var.environment}-frontend-*",
-      "arn:aws:s3:::${var.bucket_name}-${var.environment}-frontend-*/*"
+      "arn:aws:s3:::${var.bucket_name}-${var.environment}-frontend-*"
+    ]
+
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+
+      values = [
+        "releases",
+        "releases/*",
+        "current",
+        "current/*"
+      ]
+    }
+  }
+
+
+  # ================================================================
+  # UPLOAD IMMUTABLE RELEASE
+  #
+  # GitHub Actions creates:
+  #
+  #   releases/<commit-sha>/...
+  #
+  # The role can CREATE release objects.
+  #
+  # IMPORTANT:
+  # There is deliberately NO s3:DeleteObject permission here.
+  #
+  # Once a release exists, this role cannot delete it.
+  # ================================================================
+
+  statement {
+    sid = "S3UploadFrontendReleases"
+
+    actions = [
+      "s3:PutObject"
+    ]
+
+    resources = [
+      "arn:aws:s3:::${var.bucket_name}-${var.environment}-frontend-*/releases/*"
     ]
   }
 
+
+  # ================================================================
+  # READ IMMUTABLE RELEASES
+  #
+  # Needed when we promote:
+  #
+  #   releases/<sha>/
+  #
+  # into:
+  #
+  #   current/
+  #
+  # S3 must be able to read the release objects through the
+  # deployment command.
+  # ================================================================
+
   statement {
-    # Cloudfront distribution IDs are AWS generated and unknowable before
-    #creation, so this can't bescoped to one exact ARN - the mitigation
-    #is restricting the action itself to invalidation only (no read/write/
-    #delete on the distribution's configuration)
+    sid = "S3ReadFrontendReleases"
+
+    actions = [
+      "s3:GetObject"
+    ]
+
+    resources = [
+      "arn:aws:s3:::${var.bucket_name}-${var.environment}-frontend-*/releases/*"
+    ]
+  }
+
+
+  # ================================================================
+  # PROMOTE RELEASE INTO CURRENT
+  #
+  # current/ is the mutable deployment location.
+  #
+  # The deployment role may:
+  #
+  #   PUT objects into current/
+  #   DELETE objects from current/
+  #
+  # We keep this separate from releases/.
+  # ================================================================
+
+  statement {
+    sid = "S3PromoteFrontendRelease"
+
+    actions = [
+      "s3:PutObject",
+      "s3:DeleteObject"
+    ]
+
+    resources = [
+      "arn:aws:s3:::${var.bucket_name}-${var.environment}-frontend-*/current/*"
+    ]
+  }
+
+
+  # ================================================================
+  # CLOUDFRONT
+  #
+  # The role only needs permission to create invalidations.
+  # It cannot modify the distribution configuration.
+  # ================================================================
+
+  statement {
     sid = "CloudFrontInvalidateOnly"
-    actions = ["cloudfront:CreateInvalidation"]
-    resources = ["*"]
+
+    actions = [
+      "cloudfront:CreateInvalidation"
+    ]
+
+    resources = [
+      "*"
+    ]
   }
 }
 

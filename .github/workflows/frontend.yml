@@ -1,0 +1,743 @@
+name: frontend
+
+# ===========================================================================================
+# TRIGGERS
+#
+# PR -> dev/main:
+#   Build + validate only. No AWS deployment.
+#
+# push-> dev:
+#    Build + deploy to dev.
+#
+# push -> main:
+#   No production deployment.
+#   Production is tag-gated.
+#
+# tag vX.Y.Z:
+#    Build + deploy to prod.
+#
+# Workflow_dispatch:
+#   Manual dev/prod deployment.
+# ==================================================================================================        
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+    tags: 
+      - "v*"
+  
+  workflow_dispatch:
+    inputs:
+      requested_environment:
+        description: "Environment to deploy (dev or prod)"
+        required: true
+        type: choice
+        options:
+          - dev
+          - prod
+      
+      since_sha:
+        description: "[dev only] Optional baseline commit SHA to compare against"
+        required: false
+        type: string
+      
+      deployment_sha:
+        description: "[dev only] Optional commit SHA to deploy. Defaults to triggering commit."
+        required: false
+        type: string
+      
+      deployment_tag:
+        description: "[prod only] Production release tag to deploy, e.g. v2.3.0"
+        required: false
+        type: string
+      
+      since_tag:
+        description: "[prod only] Optional production release tag to compare against"
+        required: false
+        type: string
+        
+        
+permissions:
+  contents: read
+
+  
+jobs:
+    
+  # ==========================================================================
+  # Detection
+  #
+  # The reusable workflow:
+  #   - determines environment
+  #   - determines trigger type
+  #   - checks whether frontend changed
+  #   - provides AWS/account/role information
+  #
+  # It does NOT authenticate to AWS.
+  # ====================================================================================
+  
+  detect:
+    uses: ./.github/workflows/reusable-workflow.yml
+
+    with:
+      requested_environment: ${{ inputs.requested_environment }} 
+      since_sha: ${{ inputs.since_sha }} 
+      deployment_sha: ${{ inputs.deployment_sha }} 
+      deployment_tag: ${{ inputs.deployment_tag }} 
+      since_tag: ${{ inputs.since_tag }}  
+
+  # ===========================================================================================
+  # BUILD /VALIDATE
+  #
+  # Runs for frontend changes on pull requests
+  #
+  # No AWS credentials.
+  # No deployment.
+  #
+  # The API URL here is deliberately NOT a real environment URL. 
+  # 
+  # The purpose of this jon is only:
+  #     npm ci
+  #     npm run build
+  #     verify dist/index.html
+  #     
+  # The actual dev/prod API URL is obtained from Terraform during
+  # deployment, before the production build is created.
+  # =========================================================================
+  
+  build:
+    needs: detect
+
+    if: |
+      needs.detect.outputs.has_frontend_changes == 'true' &&
+      needs.detect.outputs.trigger_type == 'pull_request'
+    
+    runs-on: ubuntu-latest
+    
+    permissions:
+      contents: read
+
+    steps:
+       
+      # -------------------------------------------------------------------------------------
+      # CHECKOUT 
+      # --------------------------------------------------------------------------------------
+      
+      - name: Checkout target commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.detect.outputs.sha_after }}  
+
+      
+
+      # ----------------------------------------------------------------------------------
+      # NODE.JS  
+      # ------------------------------------------------------------------------------------      
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: services/frontend/package-lock.json
+
+      
+      # ------------------------------------------------------------------------------------------
+      # INSTALL DEPENDENCIES
+      # -------------------------------------------------------------------------------------------
+      
+      - name: Install dependencies
+        working-directory: services/frontend
+        run: |
+          set -euo pipefail
+          npm ci
+         
+          
+      # ----------------------------------------------------------------------------------
+      # BUILD
+      #
+      # This is a CI-only value.
+      # The PR job never deploys this build.
+      # It only verifies that Vite can successfully build the frontend. 
+      # ---------------------------------------------------------------------------------------      
+
+      - name: Build frontend
+        working-directory: services/frontend
+        env:
+          VITE_API_BASE_URL: https://ci.invalid
+        run: |
+          set -euo pipefail
+          
+          echo "Running frontend CI build."
+          
+          npm run build
+
+          test -f dist/index.html
+
+          echo "Frontend build completed successfully."
+
+
+  # ======================================================================================
+  # DEPLOY
+  #
+  # Deployment is allowed for:
+  #
+  #  push -> dev
+  #  tag -> prod
+  #  workflow_dispatch -> dev/prod
+  #
+  # The Github Environment provides the approval gate.   
+  # ==============================================================================================
+
+  deploy:
+    needs: detect
+
+    if: |
+      needs.detect.outputs.has_frontend_changes == 'true' &&
+      ( 
+        needs.detect.outputs.trigger_type == 'tag' ||
+        needs.detect.outputs.trigger_type == 'workflow_dispatch' ||
+        (
+          needs.detect.outputs.trigger_type == 'push' &&
+          needs.detect.outputs.environment == 'dev'        
+        )     
+      )
+
+    runs-on: ubuntu-latest
+    
+    # -----------------------------------------------------------------------------
+    # Protected Github Environment.
+    # 
+    # This is also required by the AWS IAM OIDC trust policy for the
+    # frontend deployment role.
+    # --------------------------------------------------------------------------------------
+    
+    environment: ${{ needs.detect.outputs.environment }}
+    
+    permissions:
+      contents: read
+      id-token: write
+    
+    concurrency:
+      group: frontend-deploy-${{ needs.detect.outputs.environment }}
+      cancel-in-progress: false
+
+    steps:
+      
+      # =======================================================================
+      # CHECKOUT
+      # ==============================================================================
+      
+      - name: Checkout target commit
+        uses: actions/checkout@v4
+        with: 
+          ref: ${{ needs.detect.outputs.sha_after }}
+          
+      
+      # ======================================================================
+      # NODE.JS
+      # ==============================================================================
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm 
+          cache-dependency-path: services/frontend/package-lock.json
+      
+      # ================================================================================
+      # INSTALL DEPENDENCIES
+      # ======================================================================================
+      
+      - name: Install dependencies
+        working-directory: services/frontend
+        run: |
+          set -euo pipefail
+          npm ci
+          
+
+      # ===============================================================================
+      # CONFIGURE AWS CREDENTIALS
+      #
+      # We first use the terraform read role. 
+      # 
+      # This role is only responsible for reading terraform state
+      # and terraform outputs. 
+      # ================================================================================
+      
+      - name: Configure AWS credentials (Terraform read role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ needs.detect.outputs.terraform_plan_role_arn }}
+          aws-region: ${{ needs.detect.outputs.aws_region }}  
+
+
+      # =======================================================================================
+      # TERRAFORM SETUP
+      # ==============================================================================================
+      
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+          
+          
+      # ============================================================================
+      # READ FRONTEND TERRAFORM OUTPUTS
+      #
+      # Terraform is the source of truth for:
+      # 
+      # api_base_url
+      # frontend_base_url
+      # bucket_name
+      # cloudfront_distribution_id
+      #
+      # Nothing here is hardcoded in Github Actions. 
+      # =====================================================================================
+      
+      - name: Fetch frontend deployment targets
+        id: frontend_targets
+        env:
+          ENVIRONMENT: ${{ needs.detect.outputs.environment }}
+        run: |
+          set -euo pipefail
+          
+          dir="terraform/environments/${ENVIRONMENT}/frontend"
+
+          if [ ! -d "$dir" ]; then
+            echo "::error::Frontend Terraform root does not exist: $dir"
+            exit 1
+          fi
+          
+          cd "$dir"
+
+          terraform init \
+            -input=false \
+            -no-color
+
+          api_base_url="$(terraform output -raw api_base_url)"
+          frontend_base_url="$(terraform output -raw frontend_base_url)"
+          bucket_name="$(terraform output -raw bucket_name)"
+          cloudfront_distribution_id="$(terraform output -raw cloudfront_distribution_id)"
+          
+          if [ -z "$api_base_url" ]; then
+            echo "::error::Terraform output 'api_base_url' is empty."
+            exit 1
+          fi
+          
+          if [ -z "$frontend_base_url" ]; then
+            echo "::error::Terraform output 'frontend_base_url' is empty."
+            exit 1
+          fi
+          
+          if [ -z "$bucket_name" ]; then
+            echo "::error::Terraform output 'bucket_name' is empty."
+            exit 1
+          fi  
+
+          if [ -z "$cloudfront_distribution_id" ]; then
+            echo "::error::Terraform output 'cloudfront_distribution_id' is empty."
+            exit 1
+          fi
+          
+          {
+            echo "api_base_url=$api_base_url"
+            echo "frontend_base_url=$frontend_base_url"
+            echo "bucket_name=$bucket_name"
+            echo "cloudfront_distribution_id=$cloudfront_distribution_id"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Frontend deployment targets loaded successfully." 
+          echo "API base URL: $api_base_url" 
+          echo "Frontend base URL: $frontend_base_url" 
+          echo "S3 bucket: $bucket_name" 
+          echo "CloudFront distribution: $cloudfront_distribution_id"
+
+    
+      # ========================================================================================================
+      # BUILD FRONTEND
+      #
+      # IMPORTANT:
+      #
+      # vite reads VITE_API_BASE_URL during npm run build. 
+      #
+      # Therefore Terraform outputs must be retrieved BEFORE this step. 
+      # 
+      # The workflow does not know:
+      #     api-dev.vauras.xyz
+      #     api.vauras.xyz
+      #
+      # Terraform provides the correct value for the selected
+      # environment. 
+      # ==========================================================================================================
+
+      - name: Build frontend
+        working-directory: services/frontend
+        env:
+          VITE_API_BASE_URL: ${{ steps.frontend_targets.outputs.api_base_url }}
+        run: |
+          set -euo pipefail
+          
+          echo "Building frontend."
+          echo "API base URL: $VITE_API_BASE_URL"
+
+          npm run build
+
+          test -f dist/index.html
+
+          echo "Frontend build completed successfully."
+          
+
+      # ====================================================================
+      # RE-AUTHENTICATE AS FRONTEND FEPLOYMENT ROLE. 
+      #
+      # Terraform read role:
+      #   DONE
+      #
+      # Frontend deployment role:
+      #  S3 + Cloudfront only
+      # =======================================================================================================          
+
+      - name: Configure AWS credentials (frontend deployment role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ needs.detect.outputs.frontend_role_arn }}
+          aws-region: ${{ needs.detect.outputs.aws_region }}
+      
+    
+
+      # =====================================================================================
+      # DETERMINE IMMUTABLE RELEASE ID
+      #
+      # The commit SHA is the identity of the artifact.
+      #
+      # EXAMPLE:
+      #   
+      #   releases/8f31d4a.../
+      #
+      # Every deployment of the same commit therefore refers to the 
+      # same immutable release. 
+      # ======================================================================================
+
+      - name: Determine release
+        id: release
+        env:
+          RELEASE_SHA: ${{ needs.detect.outputs.sha_after }}
+          RELEASE_TAG: ${{ needs.detect.outputs.current_tag }}
+        run: |
+          set -euo pipefail
+          
+          if [ -z "$RELEASE_SHA" ]; then
+            echo "::error::Release SHA is empty."
+            exit 1
+          fi
+          
+          case "$RELEASE_SHA" in
+            *[!a-fA-f0-9]*)
+              echo "::error:: Release SHA contains unexpected characters."
+              exit 1
+              ;;
+          esac
+          
+          release_prefix="releases/${RELEASE_SHA}"
+
+          {
+            echo "sha=${RELEASE_SHA}"
+            echo "prefix=${release_prefix}"
+            echo "tag=${RELEASE_TAG}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Release SHA: $RELEASE_SHA"
+          echo "Release prefix: $release_prefix"
+      
+          
+
+
+      # ======================================================================================================
+      # ENSURE RELEASE DOES NOT ALREADY EXIST
+      #
+      # This is part of our immutability guarantee. 
+      # 
+      # We do NOT overwrite an existing release. 
+      # 
+      # We inspect the prefix rather than only index.html because a
+      # previous failed upload could have left partial objects behind. 
+      # ==========================================================================================================
+      
+      - name: Verify release does not already exist
+        env: 
+          BUCKET_NAME: ${{ steps.frontend_targets.outputs.bucket_name }}
+          RELEASE_PREFIX: ${{ steps.frontend_targets.outputs.prefix }}
+        run: |
+          set -euo pipefail
+          
+          existing_key="$(
+            aws s3api list-object-v2 \
+              --bucket "$BUCKET_NAME" \
+              --prefix "${RELEASE_PREFIX}/" \
+              --max-items 1 \
+              --query 'Contents[0].Key' \
+              --output text  
+          )" 
+          
+          if [ "$existing_key" != "None" ] && [ -n "existing_key" ]; then
+            echo "::error::Immutable release alreasy exists: ${RELEASE_PREFIX}/"
+            echo "::error::The workflow will not overwrite an existing release."
+            exit 1
+          fi
+          
+          echo "Release prefix is unused."
+
+
+
+      # ========================================================================================
+      # UPLOAD IMMUTABLE RELEASE
+      #
+      # IMPORTANT:
+      # 
+      # This is the historical artifact. 
+      #
+      # We never deploy directly from dist/. 
+      #
+      # dist/ -> releases/<SHA>/
+      #
+      # The release is never deleted or overwritten by this deployment role. 
+      # ============================================================================================
+      
+      
+
+      - name: Upload immutable frontend release 
+        working-directory: services/frontend
+        env: 
+          BUCKET_NAME: ${{ steps.frontend_targets.outputs.bucket_name }}
+          RELEASE_PREFIX: ${{ steps.frontend_targets.outputs.prefix }}
+        run: |
+          set -euo pipefail
+          
+          aws s3 sync \
+            dist/ \
+            "s3://${BUCKET_NAME}/${RELEASE_PREFIX}/"
+
+          echo "Immutable frontend release uploaded."
+          echo "Release: ${RELEASE_PREFIX}"
+          
+          
+      # =======================================================================================
+      # CREATE RELEASE METADATA
+      # 
+      # This makes the s3 release self-describing. 
+      #
+      # Example:
+      # 
+      #   releases/<SHA>/release.json
+      #
+      # contains the commit SHA, environment and production tag.  
+      # ===================================================================================================
+      
+      - name: Create release metadata
+        env: 
+          BUCKET_NAME: ${{ steps.frontend_targets.outputs.bucket_name }}
+          RELEASE_PREFIX: ${{ steps.release.outputs.prefix }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          ENVIRONMENT: ${{ steps.release.outputs.environment }}
+        run: |
+          set -wuo pipefail
+          
+          jq -n \
+            --arg commit_sha "$RELEASE_SHA" \
+            --arg environment "$ENVIRONMENT" \
+            --arg release_tag "$RELEASE_TAG" \
+            '{
+              commit_sha: $commit_sha,
+              environment: $environment,
+              release_tag: $release_tag
+            }' \
+            > "$RUNNER_TEMP/release.json"
+
+          aws s3 cp \
+            "$RUNNER_TEMP/release.json" \
+            "s3://${BUCKET_NAME}/${RELEASE_PREFIX}/release.json" \
+            --content-type "application/json" \
+            --cache-control "no-store"
+          
+          rm -f "$RUNNER_TEMP/release.json"
+          
+          echo "Release metadata created."
+
+
+      # ======================================================================================
+      # VERIFY IMMUTABLE RELEASE
+      #
+      # Make sure the artifact exists before promoting it. 
+      # ========================================================================================
+      
+      - name: Verify immutable release
+        env: 
+          BUCKET_NAME: ${{ steps.frontend_targets.outputs.bucket_name }}
+          RELEASE_PREFIX: ${{ steps.release.outputs.prefix }}
+        run: |
+          set -euo pipefail
+
+          aws s3api head-object \
+            --bucket "$BUCKET_NAME" \
+            --key "${RELEASE_PREFIX}/index.html"
+          
+          aws s3api head-object \
+            --bucket "$BUCKET_NAME" \
+            --key "${RELEASE_PREFIX}/release.json"
+            
+          echo "Immutable release verified."
+          
+      # ====================================================================================
+      # PROMOTE RELEASE TO THE CURRENT
+      #
+      # IMPORTANT:
+      # 
+      # We deliberately DO NOT use --delete here. 
+      # 
+      # Why?
+      #
+      # Cloudfrony may temporarily have an older cached index.html. 
+      # That old index.html may reference old hashed assets. 
+      #
+      # Keeping previous assets in current/ prevents those cached 
+      # pages from receiving 404s during deployment propagation.
+      # 
+      # The important mutable object is current/index.html. 
+      # ============================================================================ 
+
+      - name: Promote release to current
+        env:
+          BUCKET:NAME: ${{ steps.frontend_targets.outputs.bucket_name }}
+          RELEASE_PREFIX: ${{ steps.frontend_targets.outputs.prefix }}
+        run: |
+          set -euo pipefail
+          
+          aws s3 sync \
+            "s3://${BUCKET_NAME}/${RELEASE_PREFIX}/" \
+            "S3://${BUCKET_NAME}/current/" \
+            --exclude "index.html" \
+            --exclude "release.json"
+          
+          echo "Frontend assets promoted to current/."
+          
+          # --------------------------------------------------------------------------------
+          # index.html is the deployment pointer.
+          #
+          # Give it explicit no-cache metadata so browsers and
+          # Cloudfront do not retain an old application shell longer 
+          # than necessary. 
+          # ---------------------------------------------------------------------------------
+            
+          aws s3 cp \
+            "s3://${BUCKET_NAME}/${RELEASE_PREFIX}/index.html" \
+            "s3://${BUCKET_NAME}/current/index.html" \
+            --content-type "text/html" \
+            --cache-control "no-cache, no-store, must-revalidate"
+          
+          echo "Frontend index.html promoted to current/."
+          
+        
+
+
+      
+      # =============================================================================
+      # CLOUDFRONT INVALIDATION
+      #
+      # S3 is updated first.
+      # Then Cloudfront is instructed to stop serving called versions. 
+      # =====================================================================================
+      
+      - name: Invalidation Cloudfront
+        env: 
+          DISTRIBUTION_ID: ${{ steps.frontend_targets.outputs.cloudfront_distribution_id }}
+        run: |
+          set -euo pipefail
+          
+          invalidation_id="$(
+            aws cloudfront create-invalidation \
+              --distribution-id "$DISTRIBUTION_ID" \
+              --paths "/*" \
+              --query 'Invalidation.Id' \
+              --output text
+          )" 
+          
+          echo "Cloudfront invalidation created: $invalidation_id"
+          
+          
+      # =======================================================================================
+      # DEPLOYMENT VERIFICATION
+      #
+      # Verify:
+      #
+      #   1. Immutable release exists.
+      #   2. current/index.html exists. 
+      #   3. Public Cloudfront endpoint responds.  
+      # =========================================================================================
+
+
+      - name: Verify deployed frontend
+        env:
+          BUCKET_NAME: ${{ steps.frontend_targets.outputs.bucket_name }}
+          RELEASE_PREFIX: ${{ steps.release.outputs.prefix }}
+          FRONTEND_BASE_URL: ${{ steps.frontend_targets.outputs.frontend_base_url }}
+        run: |
+          set -euo pipefail
+          
+          echo "Verifying immutable release."
+
+          aws s3api head-object \
+            --bucket "$BUCKET_NAME" \
+            --key "${RELEASE_PREFIX}/index.html"
+
+          echo "Immutable release verified."  
+
+          echo "Verifying current deployment."
+
+          aws s3api head-object \
+            --bucket "$BUCKET_NAME" \
+            --key "current/index.html"
+          
+          echo "current/index.html verified."
+          
+          echo "Verifying public frontend endpoint."
+          
+          curl \
+            --fail \
+            --silent \
+            --show-error \
+            --location \
+            --max-time 30 \
+            "${FRONTEND_BASE_URL}/"
+          
+          echo
+          echo "Frontend deployment verified successfully."
+          
+    
+      # =====================================================================================
+      # NO FRONTEND CHANGES
+      #
+      # Makes the workflow explicit when the reusable detection workflow
+      # says the frontend did not change. 
+      # ==============================================================================================
+      
+      
+  no-changes:
+    needs: detect
+
+    if: |
+      needs.detect.outputs.has_frontend_changes != 'true'
+
+    runs-on: ubuntu-latest
+        
+    permissions:
+      contents: read
+        
+    steps:
+          
+      - name: No frontend changes
+        run: |
+          echo "No frontend changes detected."
+          echo "Skipping frontend build and deployment."  

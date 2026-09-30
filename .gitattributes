@@ -1,0 +1,9 @@
+# Terraform files must stay LF — terraform fmt's canonical format is LF-only,
+# and infra.yml's `terraform fmt -check -diff -recursive` gate will fail on CRLF.
+*.tf     text eol=lf
+*.tfvars text eol=lf
+
+# Good practice for the rest of the repo too, since GitHub Actions runners are Linux
+*.yml    text eol=lf
+*.yaml   text eol=lf
+*.sh     text eol=lf

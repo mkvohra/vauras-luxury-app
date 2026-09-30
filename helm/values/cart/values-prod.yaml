@@ -49,6 +49,8 @@ livenessProbe:
     path: /api/cart/health 
 
 ingress:
+  annotations:
+    alb.ingress.kubernetes.io/healthcheck-path: /api/cart/health
   enabled: true
   host: api.vauras.xyz
   path: /api/cart

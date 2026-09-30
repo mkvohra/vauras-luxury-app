@@ -373,14 +373,13 @@ data "aws_iam_policy_document" "deployment_permissions" {
   }
 
   statement {
-    sid = "ECRPushPull"
+    sid = "ECRPush"
     actions = [
       "ecr:BatchCheckLayerAvailability",
       "ecr:CompleteLayerUpload",
       "ecr:UploadLayerPart",
       "ecr:InitiateLayerUpload",
-      "ecr:PutImage",
-      "ecr:BatchGetImage"
+      "ecr:PutImage"
     ]
     resources = [
       for repo in var.ecr_repositories :
@@ -428,27 +427,10 @@ resource "aws_eks_access_entry" "deployment" {
   principal_arn = aws_iam_role.deployment.arn
 
   type = "STANDARD"
-}
 
-#Scoped to just the app namespaces (one per service), not cluster-wide -
-#AmazonEKSEditPolicy grants create/update/delete on workloads, services,
-#secrets, configmaps etc. within the given namespaces (exactly what a
-#helm upgrade needs), but not cluster-scoped resources or RBAC itself.
-
-resource "aws_eks_access_policy_association" "deployment_edit" {
-
-  cluster_name = var.cluster_name
-
-  principal_arn = aws_iam_role.deployment.arn
-
-  policy_arn = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSEditPolicy"
-
-  access_scope {
-    type = "namespace"
-    namespaces = var.app_namespaces
-  }
-
-  depends_on = [aws_eks_access_entry.deployment]
+  kubernetes_groups = [
+    "vauras-backend-deployer"
+  ]
 }
 
 

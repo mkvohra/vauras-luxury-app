@@ -321,20 +321,36 @@ jobs:
                 echo "::error::No ECR repository URL found for '${SERVICE}'"
                 exit 1
               fi
-              
-              echo "Building ${SERVICE}"
 
-              docker build \
-                -f "services/${SERVICE}/dockerfile" \
-                -t "${REPO_URL}:${IMAGE_TAG}" \
-                "services/${SERVICE}"
+              REPO_NAME="${REPO_URL#*/}"
+              
+              if aws ecr batch-get-image \
+                --repository-name "${REPO_NAME}" \
+                --image-ids imageTag-"${IMAGE_TAG}" \
+                --query 'images[0].imageID.imageDigest' \
+                --output text | grep -qv '^None$'; then
+
+                echo "Image already exist in in ECR:"
+                echo "${REPO_URL}:${IMAGE_TAG}"
+                echo "Skipping build and push because ECR tags are immutable."
+              
+              else
+                
+                echo "Building ${SERVICE}"
+
+                docker build \
+                  -f "services/${SERVICE}/dockerfile" \
+                  -t "${REPO_URL}:${IMAGE_TAG}" \
+                  "services/${SERVICE}"
                
-              echo "Pushing ${SERVICE}"
+                echo "Pushing ${SERVICE}"
               
-              docker push "${REPO_URL}:${IMAGE_TAG}"
+                docker push "${REPO_URL}:${IMAGE_TAG}"
               
-              echo "Build and push completed for ${SERVICE}"
+                echo "Build and push completed for ${SERVICE}"
 
+              fi
+              
             ) > "$RUNNER_TEMP/backend-deploy/${SERVICE}.build.log" 2>&1 &
 
             PIDS["$SERVICE"]=$!

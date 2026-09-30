@@ -578,7 +578,7 @@ jobs:
           # CREATE IMAGE TAG
           # -----------------------------------------------------------------
  
-          image_tag="$(git rev-parse --short=12 "$sha_after")"
+          image_tag="$(git rev-parse "$sha_after")"
 
           # -----------------------------------------------------------------
           # EXPORT OUTPUTS

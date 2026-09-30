@@ -1,14 +1,8 @@
 locals {
 
-  frontend_hostname =
-    var.frontend_subdomain == ""
-    ? var.domain_name
-    : "${var.frontend_subdomain}.${var.domain_name}"
+  frontend_hostname = var.frontend_subdomain == "" ? var.domain_name : "${var.frontend_subdomain}.${var.domain_name}"
 
-  api_hostname =
-    var.api_subdomain == ""
-    ? var.domain_name
-    : "${var.api_subdomain}.${var.domain_name}"
+  api_hostname = var.api_subdomain == "" ? var.domain_name : "${var.api_subdomain}.${var.domain_name}"
 }
 
 

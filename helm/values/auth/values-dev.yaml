@@ -44,6 +44,8 @@ livenessProbe:
     path: /api/auth/health   
 
 ingress:
+  annotations:
+        alb.ingress.kubernetes.io/healthcheck-path: /api/auth/health
   enabled: true
   host: api-dev.vauras.xyz
   path: /api/auth

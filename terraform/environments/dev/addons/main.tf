@@ -56,11 +56,9 @@ module "addons" {
 
   environment = var.environment
 
-  cluster_oidc_provider_arn = 
-    data.terraform_remote_state.eks.outputs.cluster_oidc_provider_arn
+  cluster_oidc_provider_arn = data.terraform_remote_state.eks.outputs.cluster_oidc_provider_arn
 
-  cluster_oidc_issuer_url =
-    data.terraform_remote_state.eks.outputs.cluster_oidc_issuer_url  
+  cluster_oidc_issuer_url = data.terraform_remote_state.eks.outputs.cluster_oidc_issuer_url  
 
   domain_name = var.domain_name 
 
@@ -93,6 +91,183 @@ resource "kubernetes_namespace_v1" "app" {
 }
 
 
+
+# =======================================================================================================================
+# Backend Deployment RBAC 
+#
+# The Github Actions deployment IAM role is mapped by the EKS Access Entry 
+# to the kubernetes group:
+#
+#   vauras-backend-deployer 
+#
+# This Role deliberately exists inside each application namespace.
+# There is NO clusterRole and NO ClusterRoleBinding.
+#
+# The permissions match the resources managed by the helm/common-chart.
+# ========================================================================================================================
+
+resource "kubernetes_role_v1" "backend_deployer" {
+
+  for_each = roset(var.app_namespaces)
+
+  metadata {
+    name = "backend-deployer"
+    namespace = each.value 
+  }
+
+  rule {
+    api_groups = ["apps"]
+
+    resources = [
+      "deployments"
+    ]
+
+    verbs = [
+      "get",
+      "list",
+      "watch", 
+      "create",
+      "update",
+      "patch",
+      "delete"
+    ]
+  }
+
+  rule {
+    api_groups = [""]
+
+    resources = [
+      "services",
+      "serviceaccounts",
+      "configmaps"
+    ]
+
+    verbs = [
+      "get",
+      "list",
+      "watch",
+      "create",
+      "update",
+      "patch",
+      "delete"
+    ]
+  }
+
+  rule {
+    api_groups = [""]
+
+    resources = [
+      "secrets"
+    ]
+
+    verbs = [
+      "get",
+      "list",
+      "watch",
+      "create",
+      "update",
+      "patch",
+      "delete"
+    ]
+  }
+
+  rule {
+    api_groups = [
+      "networking.k8s.io"
+    ]
+
+    resources = [
+      "ingresses"
+    ]
+
+    verbs = [
+      "get",
+      "list",
+      "watch",
+      "create",
+      "update",
+      "patch",
+      "delete"
+    ]
+  }
+
+
+  rule {
+    api_groups = [
+      "autoscaling"
+    ]
+
+    resources = [
+      "horizontalpodautoscalers"
+    ]
+
+    verbs = [
+      "get",
+      "list",
+      "watch",
+      "create",
+      "update",
+      "patch",
+      "delete"
+    ]
+  }
+
+  rule {
+    api_groups = [
+      "external-secrets.io"
+    ]
+
+    resources = [
+      "externalsecrets"
+    ]
+
+    verbs = [
+      "get",
+      "list",
+      "watch",
+      "create",
+      "update",
+      "patch",
+      "delete"
+    ]
+  }
+
+  depends_on = [
+    kubernetes_namespace_v1.app
+  ]
+} 
+
+# ====================================================================================
+
+# ROLE BINDING 
+
+# ===========================================================================================
+
+resource "kubernetes_role_binding_v1" "backend_deployer" {
+
+  for_each = toset(var.app_namespaces)
+
+  metadata {
+    name = "backend-deployer"
+    namespace = each.value
+  }
+
+  role_ref {
+    api_group = "rbac.authorization.k8s.io"
+    kind = "Role"
+    name = kubernetes_role_v1.backend_deployer[each.value].metadata[0].name
+  }
+
+  subject {
+    kind = "Group"
+    name = "vauras-backend-deployer"
+    api_group = "rbac.authorization.k8s.io"
+  }
+
+  depends_on = [
+    kubernetes_role_v1.backend_deployer
+  ]
+}
 
 #RELEASE CHARTS 
 

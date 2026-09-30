@@ -395,7 +395,7 @@ resource "helm_release" "external_dns" {
   create_namespace = false
 
   set {
-    name = "provider"
+    name = "provider.name"
     
     value = "aws"
   }

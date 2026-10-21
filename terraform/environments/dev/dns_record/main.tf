@@ -16,25 +16,25 @@ data "terraform_remote_state" "frontend" {
 
   config = {
     bucket = "vauras-terraform-state"
-    key = "dev/frontend/terraform.tfstate"
+    key    = "dev/frontend/terraform.tfstate"
     region = "ap-south-1"
-  }  
+  }
 }
 
 
 module "dns_records" {
 
-  source = "../../../modules/dns_record" 
+  source = "../../../modules/dns_record"
 
   hosted_zone_id = data.aws_route53_zone.this.zone_id
 
-  domain_name = var.domain_name
-  cloudfront_domain_name = data.terraform_remote_state.frontend.outputs.cloudfront_distribution_domain_name
+  domain_name               = var.domain_name
+  cloudfront_domain_name    = data.terraform_remote_state.frontend.outputs.cloudfront_distribution_domain_name
   cloudfront_hosted_zone_id = data.terraform_remote_state.frontend.outputs.cloudfront_distribution_hosted_zone_id
 
   #alb_dns_name = null
   #alb_zone_id = null 
 
   frontend_subdomain = var.frontend_subdomain
-  api_subdomain = var.api_subdomain
+  api_subdomain      = var.api_subdomain
 }

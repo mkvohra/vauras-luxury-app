@@ -11,7 +11,7 @@ data "terraform_remote_state" "vpc" {
     key = "dev/vpc/terraform.tfstate"
 
     region = "ap-south-1"
-  }  
+  }
 }
 
 #-----------------------------------------------------------------------------------------
@@ -41,7 +41,7 @@ module "eks" {
   desired_size = var.desired_size
 
   min_size = var.min_size
-  
+
   max_size = var.max_size
 
 }

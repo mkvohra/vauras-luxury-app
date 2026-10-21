@@ -5,25 +5,29 @@ terraform {
   required_providers {
 
     aws = {
-      source = "hashicorp/aws"
-      version = "~> 6.0"  
+      source  = "hashicorp/aws"
+      version = "~> 6.0"
     }
 
     kubernetes = {
-      source = "hashicorp/kubernetes"
+      source  = "hashicorp/kubernetes"
       version = "~> 3.2"
     }
 
     helm = {
-      source = "hashicorp/helm"
+      source  = "hashicorp/helm"
       version = "~> 3.3"
     }
 
     http = {
-      source = "hashicorp/http"
+      source  = "hashicorp/http"
       version = "~> 3.6"
     }
-  }   
+
+    random = {
+      source = "hashicorp/random"
+    }
+  }
 }
 
 
@@ -33,11 +37,11 @@ terraform {
 #GETTING CLUSTER DETAILS NEEDED FOR PROVIDER DETAILS
 
 data "aws_eks_cluster" "this" {
-  name = data.terraform_remote_state.eks.outputs.cluster_name  
+  name = data.terraform_remote_state.eks.outputs.cluster_name
 }
 
 data "aws_eks_cluster_auth" "this" {
-  name = data.terraform_remote_state.eks.outputs.cluster_name  
+  name = data.terraform_remote_state.eks.outputs.cluster_name
 }
 
 

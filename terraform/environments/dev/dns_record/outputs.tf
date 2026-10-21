@@ -1,14 +1,14 @@
 output "frontend_record_fqdn" {
-  value = module.dns_records.frontend_record_fqdn  
+  value = module.dns_records.frontend_record_fqdn
 }
 
 
 output "api_hostname" {
-    value = module.dns_records.api_hostname
+  value = module.dns_records.api_hostname
 }
 
 output "frontend_hostname" {
-    value = module.dns_records.frontend_hostname
+  value = module.dns_records.frontend_hostname
 }
 
 

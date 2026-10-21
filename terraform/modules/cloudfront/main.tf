@@ -2,11 +2,11 @@
 
 resource "aws_cloudfront_origin_access_control" "this" {
 
-  name = "${var.project_name}-${var.environment}-oac"
-  description = "Cloudfront Access to Private s3"
+  name                              = "${var.project_name}-${var.environment}-oac"
+  description                       = "Cloudfront Access to Private s3"
   origin_access_control_origin_type = "s3"
-  signing_behavior = "always"
-  signing_protocol = "sigv4"  
+  signing_behavior                  = "always"
+  signing_protocol                  = "sigv4"
 }
 
 
@@ -15,22 +15,22 @@ resource "aws_cloudfront_origin_access_control" "this" {
 resource "aws_cloudfront_distribution" "this" {
 
   enabled = true
-  
+
   #CloudFront accepts or handles requests from this domain name
   aliases = [
     var.domain_name
-  ]  
+  ]
 
   default_root_object = "index.html"
-  
+
   # (actual content stored here in this origin and Define available backends)
 
   origin {
 
-    domain_name = var.s3_bucket_regional_domain_name
-    origin_id = var.s3_bucket_id
-    origin_path = "/current"
-    origin_access_control_id = aws_cloudfront_origin_access_control.this.id 
+    domain_name              = var.s3_bucket_regional_domain_name
+    origin_id                = var.s3_bucket_id
+    origin_path              = "/current"
+    origin_access_control_id = aws_cloudfront_origin_access_control.this.id
   }
 
   default_cache_behavior {
@@ -38,17 +38,17 @@ resource "aws_cloudfront_distribution" "this" {
     allowed_methods = [
       "GET",
       "HEAD",
-      "OPTIONS"  
+      "OPTIONS"
     ]
 
     cached_methods = [
       "GET",
-      "HEAD"  
+      "HEAD"
     ]
 
-    target_origin_id = var.s3_bucket_id
+    target_origin_id       = var.s3_bucket_id
     viewer_protocol_policy = "redirect_to_https"
-    compress = true
+    compress               = true
     forwarded_values {
       query_string = false
       cookies {
@@ -60,7 +60,7 @@ resource "aws_cloudfront_distribution" "this" {
   restrictions {
 
     geo_restriction {
-      restriction_type = "none"  
+      restriction_type = "none"
     }
   }
 
@@ -74,7 +74,7 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   tags = {
-    Project = var.project_name
+    Project     = var.project_name
     Environment = var.environment
   }
 }
@@ -90,7 +90,7 @@ data "aws_iam_policy_document" "cloudfront_access" {
 
     resources = [
       "${var.s3_bucket_arn}/*"
-    ] 
+    ]
 
     principals {
 
@@ -102,7 +102,7 @@ data "aws_iam_policy_document" "cloudfront_access" {
     }
 
     condition {
-      test = "StringEquals"
+      test     = "StringEquals"
       variable = "AWS:SourceArn"
       values = [
         aws_cloudfront_distribution.this.arn

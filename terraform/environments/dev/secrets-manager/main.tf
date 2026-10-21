@@ -8,10 +8,10 @@ data "terraform_remote_state" "rds" {
   config = {
 
     bucket = "vauras-terraform-state"
-    key = "dev/rds/terraform.tfstate"
+    key    = "dev/rds/terraform.tfstate"
     region = "ap-south-1"
 
-  }  
+  }
 }
 
 #-------------------------------------------------------------------------------------------------------------------------------

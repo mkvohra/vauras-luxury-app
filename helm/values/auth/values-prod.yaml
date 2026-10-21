@@ -17,6 +17,7 @@ configMap:
   data: 
     NODE_ENV: production
     PORT: "3000"
+    CORS_ORIGINS: "https://vauras.xyz"
 
 
 externalSecret:
@@ -42,7 +43,7 @@ resources:
 
 readinessProbe:
   httpGet:
-    path: /api/auth/health        
+    path: /api/auth/ready      
 
 livenessProbe:
   httpGet:
@@ -55,3 +56,11 @@ ingress:
   host: api.vauras.xyz
   path: /api/auth
   pathType: Prefix    
+
+metrics:
+  serviceMonitor:
+    # Keep disabled until the PROD addons root installs Prometheus Operator CRDs.
+    enabled: false
+    path: /internal/metrics
+    interval: 30s
+    scrapeTimeout: 10s

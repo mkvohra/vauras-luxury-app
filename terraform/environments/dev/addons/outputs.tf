@@ -3,7 +3,7 @@ output "aws_lb_controller_role_arn" {
 }
 
 output "cluster_autoscaler_role_arn" {
-  value = module.addons.cluster_autoscaler_role_arn  
+  value = module.addons.cluster_autoscaler_role_arn
 }
 
 output "alb_controller_release" {

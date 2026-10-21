@@ -1,17 +1,17 @@
 variable "bucket_name" {
-  type = string  
+  type = string
 }
 
 variable "environment" {
-  type = string  
+  type = string
 }
 
 variable "aws_region" {
-  type = string  
+  type = string
 }
 
 variable "enable_versioning" {
-  type = bool  
+  type = bool
 }
 
 variable "domain_name" {
@@ -27,5 +27,5 @@ variable "api_subdomain" {
 }
 
 variable "project_name" {
-  type = string  
+  type = string
 }

@@ -1,21 +1,21 @@
 variable "project_name" {
-  type = string  
+  type = string
 }
 
 variable "environment" {
-  type = string  
+  type = string
 }
 
 variable "domain_name" {
-  type = string  
+  type = string
 }
 
 variable "subject_alternative_names" {
   type = list(string)
 
-  default = []  
+  default = []
 }
 
 variable "hosted_zone_id" {
-  type = string  
+  type = string
 }

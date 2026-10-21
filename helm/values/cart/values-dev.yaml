@@ -18,6 +18,7 @@ configMap:
   data:
     NODE_ENV: development
     PORT: "3001"
+    CORS_ORIGINS: "https://app-dev.vauras.xyz"
 
 externalSecret:
   enabled: true
@@ -38,14 +39,23 @@ resources:
 
 readinessProbe:
   httpGet:
-    path: /api/cart/health        
+    path: /api/cart/ready       
 
 livenessProbe:
   httpGet:
     path: /api/cart/health   
 
 ingress:
+  annotations:
+    alb.ingress.kubernetes.io/healthcheck-path: /api/cart/health
   enabled: true
   host: api-dev.vauras.xyz
   path: /api/cart
   pathType: Prefix
+
+metrics:
+  serviceMonitor:
+    enabled: true
+    path: /internal/metrics
+    interval: 30s
+    scrapeTimeout: 10s

@@ -1,45 +1,45 @@
 variable "project_name" {
-  type = string  
+  type = string
 }
 
 variable "environment" {
-  type = string  
+  type = string
 }
 
 variable "vpc_id" {
-  type = string  
+  type = string
 }
 
 variable "private_subnet_ids" {
-  type = list(string)  
+  type = list(string)
 }
 
 variable "db_name" {
-  type = string  
+  type = string
 }
 
 variable "db_username" {
-  type = string  
+  type = string
 }
 
 variable "db_instance_class" {
-  type = string  
+  type = string
 }
 
 variable "allocated_storage" {
-  type = number  
+  type = number
 }
 
 variable "engine_version" {
-  type = string  
+  type = string
 }
 
 variable "multi_az" {
-  type = bool  
+  type = bool
 }
 
 variable "deletion_protection" {
-  type = bool  
+  type = bool
 }
 
 variable "cluster_security_group_id" {
@@ -47,5 +47,5 @@ variable "cluster_security_group_id" {
 }
 
 variable "skip_final_snapshot" {
-  type = bool  
+  type = bool
 }

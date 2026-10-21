@@ -1,0 +1,73 @@
+# Values for kube-prometheus-stack. This installs Prometheus, Grafana,
+# Prometheus Operator, Alertmanager, kube-state-metrics and node-exporter.
+grafana:
+  enabled: true
+  admin:
+    existingSecret: vauras-grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  service:
+    type: ClusterIP
+  persistence:
+    enabled: false
+
+prometheus:
+  enabled: true
+  prometheusSpec:
+    retention: 7d
+    scrapeInterval: 30s
+    evaluationInterval: 30s
+    serviceMonitorSelectorNilUsesHelmValues: false
+    serviceMonitorSelector: {}
+    serviceMonitorNamespaceSelector: {}
+    ruleSelectorNilUsesHelmValues: false
+    ruleSelector: {}
+    ruleNamespaceSelector: {}
+    # Keep the first install cost-conscious; Prometheus data is ephemeral until
+    # persistent storage is explicitly enabled for this cluster.
+    storageSpec: {}
+
+alertmanager:
+  enabled: true
+  alertmanagerSpec:
+    replicas: 1
+
+# These rules create actionable alerts in Alertmanager. A notification receiver
+# (email/Slack/etc.) is a separate environment-specific secret/configuration.
+additionalPrometheusRulesMap:
+  vauras-application-alerts:
+    groups:
+      - name: vauras.application
+        rules:
+          - alert: VaurasHighServerErrorRate
+            expr: sum by (service_name, route) (rate(http_errors_total{error_type="server",namespace=~"auth|cart"}[5m])) > 0.1
+            for: 10m
+            labels:
+              severity: warning
+            annotations:
+              summary: "High 5xx rate in {{ $labels.service_name }}"
+              description: "Route {{ $labels.route }} has sustained server errors."
+          - alert: VaurasHighP95RequestLatency
+            expr: histogram_quantile(0.95, sum by (le, service_name, route) (rate(http_request_duration_seconds_bucket{namespace=~"auth|cart",route!="/internal/metrics"}[5m]))) > 1
+            for: 10m
+            labels:
+              severity: warning
+            annotations:
+              summary: "High p95 HTTP latency in {{ $labels.service_name }}"
+              description: "The p95 request duration for {{ $labels.route }} has exceeded 1 second for 10 minutes."
+          - alert: VaurasApplicationScrapeDown
+            expr: up{namespace=~"auth|cart", endpoint="http"} == 0
+            for: 5m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Prometheus cannot scrape {{ $labels.service }}"
+              description: "The ServiceMonitor target in namespace {{ $labels.namespace }} has been down for 5 minutes."
+          - alert: VaurasNoApplicationMetrics
+            expr: absent(up{namespace=~"auth|cart", endpoint="http"})
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Prometheus cannot find Vauras application scrape targets"
+              description: "Check the app Services, ServiceMonitor resources and Prometheus Operator selectors."

@@ -15,22 +15,22 @@ data "aws_iam_policy_document" "assume_role" {
     actions = ["sts:AssumeRoleWithWebIdentity"]
 
     principals {
-      type = "Federated"
-      identifiers = [var.oidc_provider_arn]  
+      type        = "Federated"
+      identifiers = [var.oidc_provider_arn]
     }
 
     condition {
-      test = "StringEquals"
+      test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:aud"
-      values = ["sts.amazonaws.com"]  
+      values   = ["sts.amazonaws.com"]
     }
 
     condition {
-      test = "StringLike"
+      test     = "StringLike"
       variable = "token.actions.githubusercontent.com:sub"
-      values = ["repo:${var.github_org}/${var.github_repo}:environment:${var.environment}"]  
+      values   = ["repo:${var.github_org}/${var.github_repo}:environment:${var.environment}"]
     }
-  }  
+  }
 }
 
 #========================================================================================================================================================================
@@ -42,7 +42,7 @@ resource "aws_iam_role" "terraform" {
 
   name = "${var.project_name}-${var.environment}-terraform-role"
 
-  assume_role_policy = data.aws_iam_policy_document.assume_role.json    
+  assume_role_policy = data.aws_iam_policy_document.assume_role.json
 }
 
 data "aws_iam_policy_document" "terraform_permissions" {
@@ -53,7 +53,7 @@ data "aws_iam_policy_document" "terraform_permissions" {
       "ec2:*",
       "eks:*",
       "autoscaling:*",
-      "elasticloadbalancing:*"  
+      "elasticloadbalancing:*"
     ]
     resources = ["*"]
   }
@@ -63,10 +63,10 @@ data "aws_iam_policy_document" "terraform_permissions" {
     actions = [
       "rds:*",
       "s3:*",
-      "secretsmanager:*"  
+      "secretsmanager:*"
     ]
     resources = ["*"]
-  }  
+  }
 
   statement {
     sid = "EdgeAndDNS"
@@ -79,8 +79,8 @@ data "aws_iam_policy_document" "terraform_permissions" {
   }
 
   statement {
-    sid = "ECRManage"
-    actions = ["ecr:*"]
+    sid       = "ECRManage"
+    actions   = ["ecr:*"]
     resources = ["*"]
   }
 
@@ -89,22 +89,22 @@ data "aws_iam_policy_document" "terraform_permissions" {
     #cluster role, node role, and IRSA roles for cluster-autoscaler/ALB controller
     sid = "IAMForClusterRoles"
     actions = [
-        "iam:CreateRole",
-        "iam:DeleteRole",
-        "iam:GetRole",
-        "iam:PassRole",
-        "iam:AttachRolePolicy",
-        "iam:DetachRolePolicy",
-        "iam:PutRolePolicy",
-        "iam:DeleteRolePolicy",
-        "iam:GetRolePolicy",
-        "iam:ListRolePolicies",
-        "iam:ListAttachedRolePolicies",
-        "iam:TagRole",
-        "iam:CreatePolicy",
-        "iam:DeletePolicy",
-        "iam:CreateOpenIDConnectProvider",
-        "iam:GetOpenIDConnectProvider"
+      "iam:CreateRole",
+      "iam:DeleteRole",
+      "iam:GetRole",
+      "iam:PassRole",
+      "iam:AttachRolePolicy",
+      "iam:DetachRolePolicy",
+      "iam:PutRolePolicy",
+      "iam:DeleteRolePolicy",
+      "iam:GetRolePolicy",
+      "iam:ListRolePolicies",
+      "iam:ListAttachedRolePolicies",
+      "iam:TagRole",
+      "iam:CreatePolicy",
+      "iam:DeletePolicy",
+      "iam:CreateOpenIDConnectProvider",
+      "iam:GetOpenIDConnectProvider"
     ]
     resources = ["*"]
   }
@@ -116,12 +116,12 @@ data "aws_iam_policy_document" "terraform_permissions" {
       "s3:GetObject",
       "s3:PutObject",
       "s3:ListBucket"
-    ] 
+    ]
     resources = [
       "arn:aws:s3:::${var.terraform_state_bucket}",
       "arn:aws:s3:::${var.terraform_state_bucket}/*"
     ]
-}
+  }
 
   statement {
     #access to acquire/release the state lock during apply 
@@ -130,7 +130,7 @@ data "aws_iam_policy_document" "terraform_permissions" {
       "dynamodb:GetItem",
       "dynamodb:PutItem",
       "dynamodb:DeleteItem"
-    ]  
+    ]
     resources = [
       "arn:aws:dynamodb:${var.aws_region}:${data.aws_caller_identity.current.account_id}:table/${var.terraform_lock_table}"
     ]
@@ -141,7 +141,7 @@ resource "aws_iam_policy" "terraform" {
 
   name = "${var.project_name}-${var.environment}-terraform-policy"
 
-  policy = data.aws_iam_policy_document.terraform_permissions.json 
+  policy = data.aws_iam_policy_document.terraform_permissions.json
 }
 
 resource "aws_iam_role_policy_attachment" "terraform" {
@@ -166,18 +166,18 @@ data "aws_iam_policy_document" "assume_role_plan" {
     actions = ["sts:AssumeRoleWithWebIdentity"]
 
     principals {
-      type = "Federated"
+      type        = "Federated"
       identifiers = [var.oidc_provider_arn]
     }
 
     condition {
-      test = "StringEquals"
+      test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:aud"
-      values = ["sts.amazonaws.com"]
+      values   = ["sts.amazonaws.com"]
     }
 
     condition {
-      test = "StringLike"
+      test     = "StringLike"
       variable = "token.actions.githubusercontent.com:sub"
       values = [
         "repo:${var.github_org}/${var.github_repo}:pull_request",
@@ -195,7 +195,7 @@ data "aws_iam_policy_document" "assume_role_plan" {
 # No Create/Update/Delete/Attach/PassRole anywhere in this policy.
 
 resource "aws_iam_role" "terraform_plan" {
-  
+
   name = "${var.project_name}-${var.environment}-terraform-plan-role"
 
   assume_role_policy = data.aws_iam_policy_document.assume_role_plan.json
@@ -249,7 +249,7 @@ data "aws_iam_policy_document" "terraform_plan_permissions" {
     #value (not just metadata) to detect drift - scoped to just this
     #project/environment's secret, same ARN pattern the deployment role
     #already uses, not account-wide
-    sid = "SecretsValueReadOnly"
+    sid     = "SecretsValueReadOnly"
     actions = ["secretsmanager:GetSecretValue"]
     resources = [
       "arn:aws:secretsmanager:${var.aws_region}:${data.aws_caller_identity.current.account_id}:secret:${var.project_name}/${var.environment}/app-secrets-*"
@@ -340,7 +340,7 @@ resource "aws_iam_policy" "terraform_plan" {
 
   name = "${var.project_name}-${var.environment}-terraform-plan-policy"
 
-  policy = data.aws_iam_policy_document.terraform_plan_permissions.json  
+  policy = data.aws_iam_policy_document.terraform_plan_permissions.json
 }
 
 resource "aws_iam_role_policy_attachment" "terraform_plan" {
@@ -367,8 +367,8 @@ data "aws_iam_policy_document" "deployment_permissions" {
 
   statement {
     #this specific action does not support resource-level scoping in IAM
-    sid = "ECRAuth"
-    actions = ["ecr:GetAuthorizationToken"]
+    sid       = "ECRAuth"
+    actions   = ["ecr:GetAuthorizationToken"]
     resources = ["*"]
   }
 
@@ -388,7 +388,7 @@ data "aws_iam_policy_document" "deployment_permissions" {
   }
 
   statement {
-    sid = "EKSDescribeOnly"
+    sid     = "EKSDescribeOnly"
     actions = ["eks:DescribeCluster"]
     resources = [
       "arn:aws:eks:${var.aws_region}:${data.aws_caller_identity.current.account_id}:cluster/${var.cluster_name}"
@@ -421,7 +421,7 @@ resource "aws_iam_role_policy_attachment" "deployment" {
 # Kubernetes API, regardless of how correct the IAM policy above is.
 
 resource "aws_eks_access_entry" "deployment" {
-  
+
   cluster_name = var.cluster_name
 
   principal_arn = aws_iam_role.deployment.arn
@@ -462,9 +462,9 @@ resource "aws_eks_access_entry" "deployment" {
 
 resource "aws_eks_access_entry" "terraform" {
 
-  cluster_name = var.cluster_name 
+  cluster_name = var.cluster_name
 
-  principal_arn = aws_iam_role.terraform.arn 
+  principal_arn = aws_iam_role.terraform.arn
 
   type = "STANDARD"
 }
@@ -501,13 +501,13 @@ resource "aws_eks_access_entry" "terraform_plan" {
 
   cluster_name = var.cluster_name
 
-  principal_arn = aws_iam_role.terraform_plan.arn 
+  principal_arn = aws_iam_role.terraform_plan.arn
 
   type = "STANDARD"
 }
 
 resource "aws_eks_access_policy_association" "terraform_plan_view" {
-  
+
   cluster_name = var.cluster_name
 
   principal_arn = aws_iam_role.terraform_plan.arn
@@ -519,7 +519,7 @@ resource "aws_eks_access_policy_association" "terraform_plan_view" {
   }
 
   depends_on = [
-    aws_eks_access_entry.terraform_plan 
+    aws_eks_access_entry.terraform_plan
   ]
 }
 

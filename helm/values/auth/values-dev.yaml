@@ -17,6 +17,7 @@ configMap:
   data: 
     NODE_ENV: development
     PORT: "3000"
+    CORS_ORIGINS: "https://app-dev.vauras.xyz"
 
 externalSecret:
   enabled: true
@@ -36,7 +37,7 @@ resources:
 
 readinessProbe:
   httpGet:
-    path: /api/auth/health    
+    path: /api/auth/ready  
 
 
 livenessProbe:
@@ -50,3 +51,11 @@ ingress:
   host: api-dev.vauras.xyz
   path: /api/auth
   pathType: Prefix    
+
+metrics:
+  serviceMonitor:
+    enabled: true
+    path: /internal/metrics
+    interval: 30s
+    scrapeTimeout: 10s
+  

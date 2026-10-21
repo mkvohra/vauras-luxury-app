@@ -10,10 +10,10 @@ resource "aws_acm_certificate" "this" {
 
   lifecycle {
     create_before_destroy = true
-  }  
+  }
 
   tags = {
-    Project = var.project_name
+    Project     = var.project_name
     Environment = var.environment
   }
 }
@@ -38,9 +38,9 @@ resource "aws_route53_record" "validation" {
     }
   }
   zone_id = var.hosted_zone_id
-  name = each.value.name
-  type = each.value.type
-  ttl = 60
+  name    = each.value.name
+  type    = each.value.type
+  ttl     = 60
   records = [
     each.value.record
   ]
@@ -52,8 +52,8 @@ resource "aws_route53_record" "validation" {
 #(With it: Terraform knows: Certificate requested-> Certificate validated-> Certificate issued.)
 
 resource "aws_acm_certificate_validation" "this" {
-  
-  certificate_arn = aws_acm_certificate.this.arn 
+
+  certificate_arn = aws_acm_certificate.this.arn
 
   validation_record_fqdns = [
     for record in aws_route53_record.validation :

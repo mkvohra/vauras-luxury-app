@@ -1,13 +1,13 @@
 variable "aws_region" {
-  type = string  
+  type = string
 }
 
 variable "project_name" {
-  type = string  
+  type = string
 }
 
 variable "environment" {
-  type = string  
+  type = string
 }
 
 variable "cluster_version" {
@@ -19,14 +19,14 @@ variable "node_instance_types" {
 }
 
 variable "desired_size" {
-  type = number  
+  type = number
 }
 
 variable "min_size" {
-  type = number  
+  type = number
 }
 
 variable "max_size" {
-  type = number  
+  type = number
 }
 

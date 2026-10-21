@@ -391,7 +391,131 @@ jobs:
         uses: azure/setup-helm@v4
         with:
           version: v3.19.0
+      
+      # ================================================================
+      # DATABASE MIGRATIONS
+      #
+      # Runs the migration from the exact image that was just pushed.
+      # The Job receives DB credentials from the existing Kubernetes
+      # Secret created by External Secrets Operator.
+      #
+      # Migration must succeed before the new application Pods are
+      # rolled out.
+      # ================================================================
+
+
+      - name: Run database migrations
+        env:
+          SERVICES_JSON: ${{ needs.detect.outputs.changed_backend_services }}
+          IMAGE_TAG: ${{ needs.detect.outputs.image_tag }}
+          REPOSITORY_URLS_FILE: ${{ runner.temp }}/repository_urls.json
+        run: |
+          set -euo pipefail
+
+          mapfile -t SERVICES < <(
+            jq -r '.[]' <<< "$SERVICES_JSON"
+          )
+
+          if [ "${#SERVICES[@]}" -eq 0 ]; then
+            echo "No changed backend services require migrations."
+            exit 0
+          fi
+
+          for SERVICE in "${SERVICES[@]}"; do
+
+            NAMESPACE="${SERVICE%-service}"
+
+            REPO_URL="$(
+              jq -r --arg svc "$SERVICE" '.[$svc] // empty' \
+                "$REPOSITORY_URLS_FILE"
+            )"
+
+            if [ -z "$REPO_URL" ]; then
+              echo "::error::No ECR repository URL found for '${SERVICE}'"
+              exit 1
+            fi
+
+            JOB_NAME="db-migrate-${NAMESPACE}-${IMAGE_TAG:0:12}"
+
+            echo "Running database migration for ${SERVICE}"
+            echo "Namespace: ${NAMESPACE}"
+            echo "Image: ${REPO_URL}:${IMAGE_TAG}"
+            echo "Job: ${JOB_NAME}"
+
+            kubectl delete job "$JOB_NAME" \
+              --namespace "$NAMESPACE" \
+              --ignore-not-found=true
+
+            cat <<EOF | kubectl apply -f -
+            apiVersion: batch/v1
+            kind: Job
+            metadata:
+              name: ${JOB_NAME}
+              namespace: ${NAMESPACE}
+            spec:
+              backoffLimit: 0
+              ttlSecondsAfterFinished: 300
+              template:
+                spec:
+                  restartPolicy: Never
+
+                  securityContext:
+                    runAsNonRoot: true
+                    runAsUser: 1000
+                    runAsGroup: 1000
+                    fsGroup: 1000
+
+                  containers:
+                    - name: database-migration
+                      image: ${REPO_URL}:${IMAGE_TAG}
+                      imagePullPolicy: IfNotPresent
+
+                      command:
+                        - npx
+                        - sequelize-cli
+                        - db:migrate
+
+                      env:
+                        - name: NODE_ENV
+                          value: production
+
+                      envFrom:
+                        - secretRef:
+                            name: ${NAMESPACE}
+            EOF
+
+            if ! kubectl wait \
+              --for=condition=complete \
+              "job/${JOB_NAME}" \
+              --namespace "$NAMESPACE" \
+              --timeout=5m; then
+
+              echo "::error::Database migration failed for ${SERVICE}"
+
+              kubectl describe job "$JOB_NAME" \
+                --namespace "$NAMESPACE" || true
+
+              kubectl logs \
+                "job/${JOB_NAME}" \
+                --namespace "$NAMESPACE" || true
+
+              exit 1
+            fi
+
+            echo "Database migration succeeded for ${SERVICE}"
+
+            kubectl logs \
+              "job/${JOB_NAME}" \
+              --namespace "$NAMESPACE"
+
+          done
+    
           
+
+
+
+
+
       # ================================================================
       # HELM LINT + DEPLOY
       #

@@ -1,17 +1,17 @@
 output "bucket_id" {
-  value = module.s3.bucket_id  
+  value = module.s3.bucket_id
 }
- 
+
 output "bucket_arn" {
-  value = module.s3.bucket_arn   
+  value = module.s3.bucket_arn
 }
 
 output "bucket_name" {
-  value = module.s3.bucket_name  
+  value = module.s3.bucket_name
 }
 
 output "regional_domain_name" {
-  value = module.s3.regional_domain_name  
+  value = module.s3.regional_domain_name
 }
 
 output "bucket_domain_name" {

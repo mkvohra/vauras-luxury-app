@@ -1,9 +1,9 @@
 variable "aws_region" {
-  type = string  
+  type = string
 }
 
 variable "domain_name" {
-  type = string  
+  type = string
 }
 
 variable "frontend_subdomain" {

@@ -16,7 +16,7 @@ data "http" "aws_lb_controller_policy" {
 resource "aws_iam_policy" "aws_lb_controller" {
   name = "${var.project_name}-${var.environment}-aws-lb-controller-policy"
 
-  policy = data.http.aws_lb_controller_policy.response_body  
+  policy = data.http.aws_lb_controller_policy.response_body
 }
 
 #AWS LB CONTROLLER TRUST POLICY
@@ -25,8 +25,8 @@ data "aws_iam_policy_document" "aws_lb_controller_assume_role" {
 
   statement {
 
-    actions =[
-      "sts:AssumeRoleWithWebIdentity"  
+    actions = [
+      "sts:AssumeRoleWithWebIdentity"
     ]
 
     principals {
@@ -34,14 +34,14 @@ data "aws_iam_policy_document" "aws_lb_controller_assume_role" {
 
       identifiers = [
         var.cluster_oidc_provider_arn
-      ]  
+      ]
     }
 
     condition {
-      test = "StringEquals"
+      test     = "StringEquals"
       variable = "${replace(var.cluster_oidc_issuer_url, "https://", "")}:sub"
 
-      values  = [
+      values = [
         "system:serviceaccount:kube-system:aws-load-balancer-controller"
       ]
     }
@@ -53,14 +53,14 @@ data "aws_iam_policy_document" "aws_lb_controller_assume_role" {
 
       values = ["sts.amazonaws.com"]
     }
-  }  
+  }
 }
 
 #AWS LB CONTROLLER IAM ROLE
 resource "aws_iam_role" "aws_lb_controller" {
   name = "${var.project_name}-${var.environment}-aws-lb-controller-role"
 
-  assume_role_policy = data.aws_iam_policy_document.aws_lb_controller_assume_role.json  
+  assume_role_policy = data.aws_iam_policy_document.aws_lb_controller_assume_role.json
 }
 
 #ATTACH POLICY
@@ -68,7 +68,7 @@ resource "aws_iam_role" "aws_lb_controller" {
 resource "aws_iam_role_policy_attachment" "aws_lb_controller" {
   role = aws_iam_role.aws_lb_controller.name
 
-  policy_arn = aws_iam_policy.aws_lb_controller.arn  
+  policy_arn = aws_iam_policy.aws_lb_controller.arn
 }
 
 #----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -79,12 +79,12 @@ data "aws_iam_policy_document" "cluster_autoscaler" {
 
   statement {
     actions = [
-      "autoscaling:SetDesiredCapacity",  
+      "autoscaling:SetDesiredCapacity",
       "autoscaling:TerminateInstanceInAutoScalingGroup"
     ]
 
     resources = ["*"]
-  } 
+  }
 
   statement {
 
@@ -93,7 +93,7 @@ data "aws_iam_policy_document" "cluster_autoscaler" {
       "autoscaling:DescribeAutoScalingInstances",
       "autoscaling:DescribeLaunchConfigurations",
       "autoscaling:DescribeScalingActivities",
-      "ec2:DescribeLaunchTemplateVersions"  
+      "ec2:DescribeLaunchTemplateVersions"
     ]
 
     resources = ["*"]
@@ -104,7 +104,7 @@ data "aws_iam_policy_document" "cluster_autoscaler" {
 
 resource "aws_iam_policy" "cluster_autoscaler" {
 
-  name = "${var.project_name}-${var.environment}-cluster-autoscaler-policy" 
+  name = "${var.project_name}-${var.environment}-cluster-autoscaler-policy"
 
   policy = data.aws_iam_policy_document.cluster_autoscaler.json
 }
@@ -113,8 +113,8 @@ resource "aws_iam_policy" "cluster_autoscaler" {
 
 data "aws_iam_policy_document" "cluster_autoscaler_assume_role" {
   statement {
-    actions =[
-      "sts:AssumeRoleWithWebIdentity"  
+    actions = [
+      "sts:AssumeRoleWithWebIdentity"
     ]
 
     principals {
@@ -132,7 +132,7 @@ data "aws_iam_policy_document" "cluster_autoscaler_assume_role" {
 
       values = [
         "system:serviceaccount:kube-system:cluster-autoscaler"
-      ]  
+      ]
     }
 
     condition {
@@ -142,7 +142,7 @@ data "aws_iam_policy_document" "cluster_autoscaler_assume_role" {
 
       values = ["sts.amazonaws.com"]
     }
-  }  
+  }
 }
 
 
@@ -150,7 +150,7 @@ data "aws_iam_policy_document" "cluster_autoscaler_assume_role" {
 
 resource "aws_iam_role" "cluster_autoscaler" {
 
-  name = "${var.project_name}-${var.environment}-cluster-autoscaler-role"  
+  name = "${var.project_name}-${var.environment}-cluster-autoscaler-role"
 
   assume_role_policy = data.aws_iam_policy_document.cluster_autoscaler_assume_role.json
 }
@@ -341,7 +341,7 @@ data "aws_iam_policy_document" "external_secrets_assume_role" {
 #EXTERNAL-SECRETS IAM ROLE
 
 resource "aws_iam_role" "external_secrets" {
-  
+
   name = "${var.project_name}-${var.environment}-external-secrets-role"
 
   assume_role_policy = data.aws_iam_policy_document.external_secrets_assume_role.json

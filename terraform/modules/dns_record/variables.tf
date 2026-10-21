@@ -1,17 +1,17 @@
 variable "hosted_zone_id" {
-  type = string  
+  type = string
 }
 
 variable "domain_name" {
-  type = string  
+  type = string
 }
 
 variable "cloudfront_domain_name" {
-  type = string  
+  type = string
 }
 
 variable "cloudfront_hosted_zone_id" {
-  type = string  
+  type = string
 }
 
 #variable "alb_dns_name" {

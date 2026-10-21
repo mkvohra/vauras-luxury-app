@@ -1,28 +1,28 @@
 variable "project_name" {
-  type = string  
+  type = string
 }
 
 variable "environment" {
-  type = string   
+  type = string
 }
 
 variable "db_host" {
-  type = string  
+  type = string
 }
 
 variable "db_port" {
-  type = string  
+  type = string
 }
 
 variable "db_name" {
-  type = string  
+  type = string
 }
 
 variable "db_username" {
-  type = string  
+  type = string
 }
 
 variable "db_password" {
-  type = string
-  sensitive = true  
+  type      = string
+  sensitive = true
 }

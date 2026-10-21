@@ -5,15 +5,15 @@ terraform {
   required_providers {
 
     aws = {
-      source = "hashicorp/aws"
-      version = "~> 6.0"  
+      source  = "hashicorp/aws"
+      version = "~> 6.0"
     }
 
     random = {
-      source = "hashicorp/random"
-      version = "~> 3.9"  
+      source  = "hashicorp/random"
+      version = "~> 3.9"
     }
-  }  
+  }
 }
 
 
@@ -30,9 +30,9 @@ provider "aws" {
 # CloudFront certificate must live in us-east-1
 
 provider "aws" {
-  alias = "virginia"
+  alias  = "virginia"
   region = "us-east-1"
-  
+
 
 
 }

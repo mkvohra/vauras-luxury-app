@@ -58,9 +58,9 @@ module "addons" {
 
   cluster_oidc_provider_arn = data.terraform_remote_state.eks.outputs.cluster_oidc_provider_arn
 
-  cluster_oidc_issuer_url = data.terraform_remote_state.eks.outputs.cluster_oidc_issuer_url  
+  cluster_oidc_issuer_url = data.terraform_remote_state.eks.outputs.cluster_oidc_issuer_url
 
-  domain_name = var.domain_name 
+  domain_name = var.domain_name
 
   app_secret_arn = data.terraform_remote_state.secrets_manager.outputs.secret_arn
 }
@@ -111,8 +111,8 @@ resource "kubernetes_role_v1" "backend_deployer" {
   for_each = roset(var.app_namespaces)
 
   metadata {
-    name = "backend-deployer"
-    namespace = each.value 
+    name      = "backend-deployer"
+    namespace = each.value
   }
 
   rule {
@@ -125,7 +125,7 @@ resource "kubernetes_role_v1" "backend_deployer" {
     verbs = [
       "get",
       "list",
-      "watch", 
+      "watch",
       "create",
       "update",
       "patch",
@@ -232,10 +232,38 @@ resource "kubernetes_role_v1" "backend_deployer" {
     ]
   }
 
+    rule {
+    api_groups = ["batch"]
+    resources  = ["jobs"]
+    verbs      = [
+      "get",
+      "list",
+      "watch",
+      "create",
+      "delete"
+    ]
+  }
+
+  rule {
+    api_groups = [""]
+    resources  = ["pods"]
+    verbs      = [
+      "get",
+      "list",
+      "watch"
+    ]
+  }
+
+  rule {
+    api_groups = [""]
+    resources  = ["pods/log"]
+    verbs      = ["get"]
+  }
+
   depends_on = [
     kubernetes_namespace_v1.app
   ]
-} 
+}
 
 # ====================================================================================
 
@@ -248,19 +276,19 @@ resource "kubernetes_role_binding_v1" "backend_deployer" {
   for_each = toset(var.app_namespaces)
 
   metadata {
-    name = "backend-deployer"
+    name      = "backend-deployer"
     namespace = each.value
   }
 
   role_ref {
     api_group = "rbac.authorization.k8s.io"
-    kind = "Role"
-    name = kubernetes_role_v1.backend_deployer[each.value].metadata[0].name
+    kind      = "Role"
+    name      = kubernetes_role_v1.backend_deployer[each.value].metadata[0].name
   }
 
   subject {
-    kind = "Group"
-    name = "vauras-backend-deployer"
+    kind      = "Group"
+    name      = "vauras-backend-deployer"
     api_group = "rbac.authorization.k8s.io"
   }
 
@@ -275,7 +303,7 @@ resource "kubernetes_role_binding_v1" "backend_deployer" {
 
 resource "helm_release" "metrics_server" {
 
-  name = "metrics-server" 
+  name = "metrics-server"
 
   repository = "https://kubernetes-sigs.github.io/metrics-server"
 
@@ -285,7 +313,7 @@ resource "helm_release" "metrics_server" {
 
   namespace = "kube-system"
 
-  create_namespace = false 
+  create_namespace = false
 }
 
 
@@ -299,7 +327,7 @@ resource "helm_release" "aws_load_balancer_controller" {
 
   chart = "aws-load-balancer-controller"
 
-  version    = local.aws_load_balancer_controller_version
+  version = local.aws_load_balancer_controller_version
 
   namespace = "kube-system"
 
@@ -309,7 +337,7 @@ resource "helm_release" "aws_load_balancer_controller" {
     name = "clusterName"
 
     value = data.terraform_remote_state.eks.outputs.cluster_name
-  }   
+  }
 
   set {
     name = "serviceAccount.create"
@@ -344,7 +372,7 @@ resource "helm_release" "cluster_autoscaler" {
   chart = "cluster-autoscaler"
 
   version = "9.54.0"
-  
+
   namespace = "kube-system"
 
   create_namespace = false
@@ -396,7 +424,7 @@ resource "helm_release" "external_dns" {
 
   set {
     name = "provider.name"
-    
+
     value = "aws"
   }
 
@@ -508,18 +536,18 @@ resource "kubernetes_manifest" "cluster_secret_store" {
 
     metadata = {
       name = "clusters-secret-store"
-    } 
-    
+    }
+
     spec = {
       provider = {
         aws = {
           service = "SecretManager"
-          region = var.aws_region
+          region  = var.aws_region
 
           auth = {
             jwt = {
               serviceAccountRef = {
-                name = "external-secrets"
+                name      = "external-secrets"
                 namespace = "kube-system"
               }
             }

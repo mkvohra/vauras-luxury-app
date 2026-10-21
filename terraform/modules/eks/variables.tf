@@ -1,30 +1,30 @@
 variable "project_name" {
-  type = string  
+  type = string
 }
 
 variable "environment" {
-  type = string  
+  type = string
 }
 
 
 variable "cluster_name" {
-  type = string  
+  type = string
 }
 
 variable "cluster_version" {
-  type = string  
+  type = string
 }
 
 variable "vpc_id" {
-  type = string  
+  type = string
 }
 
 variable "private_subnet_ids" {
-  type = list(string)  
+  type = list(string)
 }
 
 variable "public_subnet_ids" {
-  type = list(string)  
+  type = list(string)
 }
 
 variable "node_instance_types" {
@@ -32,13 +32,13 @@ variable "node_instance_types" {
 }
 
 variable "desired_size" {
-  type = number  
+  type = number
 }
 
 variable "min_size" {
-  type = number  
+  type = number
 }
 
 variable "max_size" {
-  type = number  
+  type = number
 }

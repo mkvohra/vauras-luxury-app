@@ -99,3 +99,13 @@ ingress:
     alb.ingress.kubernetes.io/group.name: api
 
     alb.ingress.kubernetes.io/certificate-arn: ""  
+
+
+    # Prometheus Operator ServiceMonitor. Prometheus scrapes this endpoint over
+# the in-cluster ClusterIP Service; the public ALB is not involved.
+metrics:
+  serviceMonitor:
+    enabled: false
+    path: /internal/metrics
+    interval: 30s
+    scrapeTimeout: 10s

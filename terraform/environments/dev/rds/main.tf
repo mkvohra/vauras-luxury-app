@@ -8,10 +8,10 @@ data "terraform_remote_state" "vpc" {
   config = {
 
     bucket = "vauras-terraform-state"
-    key  = "dev/vpc/terraform.tfstate"
+    key    = "dev/vpc/terraform.tfstate"
     region = "ap-south-1"
 
-  }  
+  }
 }
 
 #(EKS REMOTE STATE)
@@ -23,10 +23,10 @@ data "terraform_remote_state" "eks" {
   config = {
 
     bucket = "vauras-terraform-state"
-    key = "dev/eks/terraform.tfstate"
+    key    = "dev/eks/terraform.tfstate"
     region = "ap-south-1"
 
-  }  
+  }
 }
 #---------------------------------------------------------------------------------------------------
 
@@ -60,5 +60,5 @@ module "rds" {
 
   deletion_protection = var.deletion_protection
 
-  skip_final_snapshot = var.skip_final_snapshot  
+  skip_final_snapshot = var.skip_final_snapshot
 }

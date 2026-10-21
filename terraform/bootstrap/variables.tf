@@ -16,5 +16,5 @@ variable "terraform_lock_table" {
 }
 
 variable "domain_name" {
-  type = string  
+  type = string
 }

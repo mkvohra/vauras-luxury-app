@@ -1,43 +1,43 @@
 variable "project_name" {
-  type = string  
+  type = string
 }
 
 variable "environment" {
-  type = string  
+  type = string
 }
 
 variable "aws_region" {
-  type = string  
+  type = string
 }
 
 variable "db_name" {
-  type = string  
+  type = string
 }
 
 variable "db_username" {
-  type = string  
+  type = string
 }
 
 variable "db_instance_class" {
-  type = string  
+  type = string
 }
 
 variable "allocated_storage" {
-  type = number  
+  type = number
 }
 
 variable "engine_version" {
-  type = string  
+  type = string
 }
 
 variable "multi_az" {
-  type = bool  
+  type = bool
 }
 
 variable "deletion_protection" {
-  type = bool  
+  type = bool
 }
 
 variable "skip_final_snapshot" {
-  type = bool  
+  type = bool
 }

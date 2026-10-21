@@ -1,16 +1,16 @@
 output "github_oidc_provider_arn" {
-  value = data.aws_iam_openid_connect_provider.github.arn  
+  value = data.aws_iam_openid_connect_provider.github.arn
 }
 output "hosted_zone_id" {
-  value = aws_route53_zone.this.zone_id  
+  value = aws_route53_zone.this.zone_id
 }
 
 output "hosted_zone_name_servers" {
-  value = aws_route53_zone.this.name_servers  
+  value = aws_route53_zone.this.name_servers
 }
 
 output "domain_name" {
-  value = aws_route53_zone.this.name  
+  value = aws_route53_zone.this.name
 }
 
 output "terraform_state_bucket" {

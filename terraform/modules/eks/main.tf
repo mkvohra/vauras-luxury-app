@@ -9,9 +9,9 @@ data "aws_iam_policy_document" "eks_assume_role" {
     principals {
       type = "Service"
 
-      identifiers = ["eks.amazonaws.com"]  
+      identifiers = ["eks.amazonaws.com"]
     }
-  }  
+  }
 }
 
 #CREATING IAM ROLE (attaching trust policy too)
@@ -27,7 +27,7 @@ resource "aws_iam_role" "eks_cluster_role" {
 resource "aws_iam_role_policy_attachment" "eks_cluster_policy" {
   role = aws_iam_role.eks_cluster_role.name
 
-  policy_arn = "arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"  
+  policy_arn = "arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"
 }
 
 #-----------------------------------------------------------------------------------------------------------------------
@@ -44,7 +44,7 @@ resource "aws_eks_cluster" "this" {
   vpc_config {
     subnet_ids = concat(
       var.private_subnet_ids,
-      var.public_subnet_ids 
+      var.public_subnet_ids
     )
 
     endpoint_private_access = true
@@ -64,10 +64,10 @@ resource "aws_eks_cluster" "this" {
   ]
 
   tags = {
-    Project = var.project_name
+    Project     = var.project_name
     Environment = var.environment
 
-    "k8s.io/cluster-autoscaler/enabled" = "true"
+    "k8s.io/cluster-autoscaler/enabled"             = "true"
     "k8s.io/cluster-autoscaler/${var.cluster_name}" = "owned"
   }
 
@@ -85,9 +85,9 @@ data "aws_iam_policy_document" "node_assume_role" {
     principals {
       type = "Service"
 
-      identifiers = ["ec2.amazonaws.com"]  
+      identifiers = ["ec2.amazonaws.com"]
     }
-  }  
+  }
 }
 
 #CREATE NODE ROLE
@@ -95,7 +95,7 @@ data "aws_iam_policy_document" "node_assume_role" {
 resource "aws_iam_role" "node_role" {
   name = "${var.project_name}-${var.environment}-eks-node-role"
 
-  assume_role_policy = data.aws_iam_policy_document.node_assume_role.json  
+  assume_role_policy = data.aws_iam_policy_document.node_assume_role.json
 }
 
 #----------------------------------------------------------------------------------------
@@ -107,7 +107,7 @@ resource "aws_iam_role" "node_role" {
 resource "aws_iam_role_policy_attachment" "worker_node_policy" {
   role = aws_iam_role.node_role.name
 
-  policy_arn = "arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy"  
+  policy_arn = "arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy"
 }
 
 #ECR PULL POLICY
@@ -115,7 +115,7 @@ resource "aws_iam_role_policy_attachment" "worker_node_policy" {
 resource "aws_iam_role_policy_attachment" "ecr_readonly" {
   role = aws_iam_role.node_role.name
 
-  policy_arn = "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly"  
+  policy_arn = "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly"
 }
 
 #CNI POLICY
@@ -123,7 +123,7 @@ resource "aws_iam_role_policy_attachment" "ecr_readonly" {
 resource "aws_iam_role_policy_attachment" "cni_policy" {
   role = aws_iam_role.node_role.name
 
-  policy_arn = "arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy"  
+  policy_arn = "arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy"
 }
 
 #------------------------------------------------------------------------------------------------
@@ -149,7 +149,7 @@ resource "aws_eks_node_group" "this" {
     min_size = var.min_size
 
     max_size = var.max_size
-  }  
+  }
 
   update_config {
     max_unavailable = 1
@@ -163,7 +163,7 @@ resource "aws_eks_node_group" "this" {
   ]
 
   tags = {
-    Project = var.project_name
+    Project     = var.project_name
     Environment = var.environment
   }
 }

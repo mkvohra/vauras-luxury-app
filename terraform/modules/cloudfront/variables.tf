@@ -1,17 +1,17 @@
 variable "project_name" {
-  type = string  
+  type = string
 }
 
 variable "environment" {
-  type = string  
+  type = string
 }
 
 variable "s3_bucket_arn" {
-  type = string  
+  type = string
 }
 
 variable "s3_bucket_regional_domain_name" {
-  type = string  
+  type = string
 }
 
 variable "domain_name" {

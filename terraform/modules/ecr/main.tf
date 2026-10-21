@@ -7,10 +7,10 @@ resource "aws_ecr_repository" "repositories" {
 
   image_scanning_configuration {
     scan_on_push = true
-  }    
+  }
 
   tags = {
-    Project = var.project_name
+    Project     = var.project_name
     Environment = var.environment
   }
 }

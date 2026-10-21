@@ -17,10 +17,10 @@ module "s3" {
 
   source = "../../../modules/s3"
 
-  bucket_name = var.bucket_name
-  environment = var.environment
-  enable_versioning = var.enable_versioning  
-} 
+  bucket_name       = var.bucket_name
+  environment       = var.environment
+  enable_versioning = var.enable_versioning
+}
 
 #-------------------------------------------------------------------------------
 
@@ -35,10 +35,10 @@ module "cloudfront_acm" {
     aws = aws.virginia
   }
 
-  project_name = var.project_name
-  environment = var.environment
-  domain_name = "${var.frontend_subdomain}.${var.domain_name}"
-  subject_alternative_names = [ ]
+  project_name              = var.project_name
+  environment               = var.environment
+  domain_name               = "${var.frontend_subdomain}.${var.domain_name}"
+  subject_alternative_names = []
 
   hosted_zone_id = data.aws_route53_zone.this.zone_id
 
@@ -77,12 +77,12 @@ module "alb_acm" {
 module "cloudfront" {
   source = "../../../modules/cloudfront"
 
-  project_name = var.project_name
-  environment = var.environment
-  domain_name = "${var.frontend_subdomain}.${var.domain_name}"
-  certificate_arn = module.cloudfront_acm.certificate_arn
-  s3_bucket_id = module.s3.bucket_id
-  s3_bucket_arn = module.s3.bucket_arn
+  project_name                   = var.project_name
+  environment                    = var.environment
+  domain_name                    = "${var.frontend_subdomain}.${var.domain_name}"
+  certificate_arn                = module.cloudfront_acm.certificate_arn
+  s3_bucket_id                   = module.s3.bucket_id
+  s3_bucket_arn                  = module.s3.bucket_arn
   s3_bucket_regional_domain_name = module.s3.regional_domain_name
 
 }

@@ -3,7 +3,7 @@
 #so we don't need to depend on bootstrap's local state to get its ARN)
 
 data "aws_iam_openid_connect_provider" "github" {
-  url = "https://token.actions.githubusercontent.com"  
+  url = "https://token.actions.githubusercontent.com"
 }
 
 #========================================================================================================
@@ -43,7 +43,7 @@ module "iam" {
 
   github_org = var.github_org
 
-  github_repo = var.github_repo 
+  github_repo = var.github_repo
 
   oidc_provider_arn = data.aws_iam_openid_connect_provider.github.arn
 
@@ -55,7 +55,7 @@ module "iam" {
 
   bucket_name = var.bucket_name
 
-  ecr_repositories = var.repositories  
+  ecr_repositories = var.repositories
 
   app_namespaces = var.app_namespaces
 }

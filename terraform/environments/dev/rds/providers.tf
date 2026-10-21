@@ -5,17 +5,17 @@ terraform {
   required_providers {
 
     aws = {
-      source = "hashicorp/aws"
-      version = "~> 6.0"  
+      source  = "hashicorp/aws"
+      version = "~> 6.0"
     }
 
     random = {
-      source = "hashicorp/random"
+      source  = "hashicorp/random"
       version = "~> 3.9"
     }
-  }  
+  }
 }
 
 provider "aws" {
-  region = var.aws_region  
+  region = var.aws_region
 }

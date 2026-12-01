@@ -1,9 +1,9 @@
+require("./tracing");
 const express = require("express");
 const cors = require("cors");
 const jwt = require("jsonwebtoken");
 const { sequelize, connectDB } = require("./config/db");
 const CartItem = require("./models/CartItem");
-const client = require("prom-client");
 const { metricsMiddleware, metricsHandler, recordBusinessOperation } = require("./metrics");
 
 const app = express();
@@ -33,10 +33,6 @@ app.use(
 app.use(metricsMiddleware);
 app.use(express.json());
 
-
-const collectDefaultMetrics = client.collectDefaultMetrics;
-
-collectDefaultMetrics();
 
 //getting carts-service metrics
 

@@ -25,3 +25,11 @@ output "external_dns_role_arn" {
 output "external_dns_release" {
   value = helm_release.external_dns.name
 }
+
+output "aws_for_fluent_bit_release" {
+  value = helm_release.aws_for_fluent_bit.name
+}
+
+output "external_secrets_role_arn" {
+  value = module.addons.external_secrets_role_arn
+}

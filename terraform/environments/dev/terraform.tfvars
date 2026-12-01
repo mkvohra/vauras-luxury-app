@@ -33,6 +33,10 @@ app_namespaces = [
 
 cluster_version = "1.35"
 
+# Temporary development setting: GitHub-hosted Actions runners have changing
+# egress IPs. Replace this with trusted runner/VPN CIDRs before production.
+cluster_endpoint_public_access_cidrs = ["0.0.0.0/0"]
+
 node_instance_types = [
   "t3.medium"
 ]

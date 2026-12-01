@@ -277,7 +277,7 @@ resource "aws_iam_role_policy_attachment" "external_dns" {
 #secretsmanager:* generally - since that's the only thing ESO needs to
 # do here.
 
-# ESO POLICY (scoped to just this project/environment's secret, not "*")
+# ESO POLICY (scoped to the app and notification secrets, not "*")
 
 data "aws_iam_policy_document" "external_secrets" {
 
@@ -288,7 +288,8 @@ data "aws_iam_policy_document" "external_secrets" {
     ]
 
     resources = [
-      var.app_secret_arn
+      var.app_secret_arn,
+      var.notification_secret_arn
     ]
   }
 }

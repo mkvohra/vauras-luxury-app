@@ -1,10 +1,10 @@
+require("./tracing");
 const express = require("express");
 const cors = require("cors");
 const jwt = require("jsonwebtoken");
 const { sequelize, connectDB } = require("./config/db");
 const User = require("./models/User");
 const bcrypt = require("bcrypt");
-const client = require("prom-client");
 const { metricsMiddleware, metricsHandler, recordBusinessOperation } = require("./metrics");
 
 
@@ -35,28 +35,12 @@ app.use(metricsMiddleware);
 app.use(express.json());
 
 
-const collectDefaultMetrics = client.collectDefaultMetrics;
-
-collectDefaultMetrics();
-
-
-//getting auth-service metrics
-// app.get("/api/auth/metrics", async (req, res) => {
-//  res.set("Content-Type", client.register.contentType);
-//
-//  res.end(await client.register.metrics());
-// });
-
-
-
 // Internal endpoint scraped by Prometheus through the Kubernetes Service.
 // It is deliberately outside the public /api/auth ingress path.
 app.get("/internal/metrics", metricsHandler);
 
 
 // connecting to db
-
-//connectDB();
 
 
 // auto creating table and connecting to db

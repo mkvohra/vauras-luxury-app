@@ -40,3 +40,17 @@ resource "aws_secretsmanager_secret_version" "this" {
     JWT_SECRET  = random_password.jwt_secret.result
   })
 }
+
+# Metadata-only secret for Alertmanager notification credentials.
+# Its value is populated separately in AWS Secrets Manager so credentials
+# never enter Terraform configuration or Terraform state.
+resource "aws_secretsmanager_secret" "alertmanager_notifications" {
+  name        = "${var.project_name}/${var.environment}/alertmanager-notifications"
+  description = "Gmail SMTP and Slack webhook credentials for Vauras Alertmanager (${var.environment})"
+
+  tags = {
+    Project     = var.project_name
+    Environment = var.environment
+    Purpose     = "alertmanager-notifications"
+  }
+}

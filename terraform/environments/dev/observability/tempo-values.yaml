@@ -1,0 +1,40 @@
+fullnameOverride: vauras-tempo
+replicas: 1
+persistence:
+  enabled: false
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+tempo:
+  repository: grafana/tempo
+  tag: "2.6.1"
+  pullPolicy: IfNotPresent
+  config: |
+    multitenancy_enabled: false
+    server:
+      http_listen_port: 3200
+    distributor:
+      receivers:
+        otlp:
+          protocols:
+            grpc:
+            http:
+    ingester:
+      max_block_duration: 5m
+    compactor:
+      compaction:
+        block_retention: 24h
+    storage:
+      trace:
+        backend: local
+        wal:
+          path: /var/tempo/wal
+        local:
+          path: /var/tempo/traces
+service:
+  type: ClusterIP
+  port: 3200

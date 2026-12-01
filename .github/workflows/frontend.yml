@@ -1,5 +1,8 @@
 name: frontend
 
+# Invoked by pipeline.yml for push/PR/tag events, or run directly with workflow_dispatch.
+# workflow_call keeps this stage reusable without duplicating automatic runs.
+
 # ===========================================================================================
 # TRIGGERS
 #
@@ -21,25 +24,38 @@ name: frontend
 # ==================================================================================================        
 
 on:
-  pull_request:
-    branches: [dev, main]
-  push:
-    branches: [dev, main]
-    tags: 
-      - "v*"
-  
+  workflow_call:
+    inputs:
+      requested_environment:
+        description: "Target environment for a manual deployment (dev or prod)"
+        required: false
+        type: string
+      since_sha:
+        description: "Optional baseline commit SHA for a scoped dev run"
+        required: false
+        type: string
+      deployment_sha:
+        description: "Optional commit SHA to deploy"
+        required: false
+        type: string
+      deployment_tag:
+        description: "Production release tag to deploy"
+        required: false
+        type: string
+      since_tag:
+        description: "Optional previous production tag for comparison"
+        required: false
+        type: string
   workflow_dispatch:
     inputs:
       requested_environment:
-        description: "Environment to deploy (dev or prod)"
+        description: "Target Environment (dev or prod)"
         required: true
         type: choice
-        options:
-          - dev
-          - prod
+        options: [dev, prod]
       
       since_sha:
-        description: "[dev only] Optional baseline commit SHA to compare against"
+        description: "[dev only] Optional baseline commit SHA to diff against"
         required: false
         type: string
       
@@ -49,12 +65,12 @@ on:
         type: string
       
       deployment_tag:
-        description: "[prod only] Production release tag to deploy, e.g. v2.3.0"
+        description: "[prod only] Production release tag to deploy, e.g. v2.3.0. Required for manual prod runs."
         required: false
         type: string
       
       since_tag:
-        description: "[prod only] Optional production release tag to compare against"
+        description: "[prod only] Optional production release tag to compare against. Defaults to the previous release."
         required: false
         type: string
         
@@ -425,6 +441,7 @@ jobs:
         env:
           RELEASE_SHA: ${{ needs.detect.outputs.sha_after }}
           RELEASE_TAG: ${{ needs.detect.outputs.current_tag }}
+          ENVIRONMENT: ${{ needs.detect.outputs.environment }}
         run: |
           set -euo pipefail
           
@@ -446,6 +463,7 @@ jobs:
             echo "sha=${RELEASE_SHA}"
             echo "prefix=${release_prefix}"
             echo "tag=${RELEASE_TAG}"
+            echo "environment=${ENVIRONMENT}"
           } >> "$GITHUB_OUTPUT"
 
           echo "Release SHA: $RELEASE_SHA"
@@ -468,20 +486,20 @@ jobs:
       - name: Verify release does not already exist
         env: 
           BUCKET_NAME: ${{ steps.frontend_targets.outputs.bucket_name }}
-          RELEASE_PREFIX: ${{ steps.frontend_targets.outputs.prefix }}
+          RELEASE_PREFIX: ${{ steps.release.outputs.prefix }}
         run: |
           set -euo pipefail
           
           existing_key="$(
-            aws s3api list-object-v2 \
+            aws s3api list-objects-v2 \
               --bucket "$BUCKET_NAME" \
               --prefix "${RELEASE_PREFIX}/" \
-              --max-items 1 \
+              --max-keys 1 \
               --query 'Contents[0].Key' \
               --output text  
           )" 
           
-          if [ "$existing_key" != "None" ] && [ -n "existing_key" ]; then
+          if [ "$existing_key" != "None" ] && [ -n "$existing_key" ]; then
             echo "::error::Immutable release alreasy exists: ${RELEASE_PREFIX}/"
             echo "::error::The workflow will not overwrite an existing release."
             exit 1
@@ -511,7 +529,7 @@ jobs:
         working-directory: services/frontend
         env: 
           BUCKET_NAME: ${{ steps.frontend_targets.outputs.bucket_name }}
-          RELEASE_PREFIX: ${{ steps.frontend_targets.outputs.prefix }}
+          RELEASE_PREFIX: ${{ steps.release.outputs.prefix }}
         run: |
           set -euo pipefail
           
@@ -543,7 +561,7 @@ jobs:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
           ENVIRONMENT: ${{ steps.release.outputs.environment }}
         run: |
-          set -wuo pipefail
+          set -euo pipefail
           
           jq -n \
             --arg commit_sha "$RELEASE_SHA" \
@@ -610,14 +628,14 @@ jobs:
 
       - name: Promote release to current
         env:
-          BUCKET:NAME: ${{ steps.frontend_targets.outputs.bucket_name }}
-          RELEASE_PREFIX: ${{ steps.frontend_targets.outputs.prefix }}
+          BUCKET_NAME: ${{ steps.frontend_targets.outputs.bucket_name }}
+          RELEASE_PREFIX: ${{ steps.release.outputs.prefix }}
         run: |
           set -euo pipefail
           
           aws s3 sync \
             "s3://${BUCKET_NAME}/${RELEASE_PREFIX}/" \
-            "S3://${BUCKET_NAME}/current/" \
+            "s3://${BUCKET_NAME}/current/" \
             --exclude "index.html" \
             --exclude "release.json"
           

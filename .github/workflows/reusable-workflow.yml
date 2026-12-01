@@ -40,6 +40,12 @@ on:
         description: "Optional production release tag to use as the comparison baseline for a manual production workflow_dispatch run."
         required: false
         type: string  
+
+      rollback_mode:
+        description: "Use the latest existing production tag only to establish rollback context; do not require a new deployment tag."
+        required: false
+        type: boolean
+        default: false  
     
 
     outputs:
@@ -244,6 +250,7 @@ jobs:
 
           trigger_type="${{ steps.env.outputs.trigger_type }}"
           environment="${{ steps.env.outputs.environment }}"
+          rollback_mode="${{ inputs.rollback_mode }}"
 
           # main's history is needed to validate production tags below
 
@@ -354,10 +361,18 @@ jobs:
               #------------------------------------------------------------------------------
                 
               deployment_tag="${{ inputs.deployment_tag }}"
+
+              # Rollback does not deploy a new source release. It only needs
+              # a trusted production commit as context for shared detection
+              # outputs and AWS role resolution. Use the latest valid tag.
+              if [ "$rollback_mode" = "true" ] && [ -z "$deployment_tag" ]; then
+                deployment_tag="$current_tag"
+                echo "Rollback mode: using latest existing production tag '${deployment_tag}' as detection context."
+              fi
               
               if [ -z "$deployment_tag" ]; then
-                echo "::error::deployment_tag is required for manual production deployments"
-                exit
+                echo "::error::deployment_tag is required for manual production deployments; rollback mode also requires at least one existing valid production tag."
+                exit 1
               fi
               
               # PRODUCTION TAG MUST FOLLOW vMAJOR.MINOR.PATCH format.
@@ -619,8 +634,8 @@ jobs:
           cat /tmp/changed_files.txt
           echo "---------------------------"
 
-          ordered_roots="vpc eks iam ecr rds secrets-manager addons dns_record frontend"
-
+          ordered_roots="vpc eks iam ecr rds secrets-manager addons external-secrets observability dns_record frontend"
+          
           existing_roots=""
           for r in $ordered_roots; do
             [ -d "terraform/environments/${env}/${r}" ] && existing_roots="$existing_roots $r"
@@ -636,8 +651,12 @@ jobs:
             if grep -q "^terraform/environments/${env}/${r}/" /tmp/changed_files.txt; then
               directly_changed="$directly_changed $r"
             fi
-          done     
-
+          done   
+          
+          # Environment-wide variables are consumed by every Terraform root.
+          if grep -Fxq "terraform/environments/${env}/terraform.tfvars" /tmp/changed_files.txt; then
+            directly_changed="$existing_roots"
+          fi
 
           directly_roots_json="["
           first="true"
@@ -787,10 +806,12 @@ jobs:
             # Preserve the same deterministic dependency-safe root ordering
             # used elsewhere in this step.
             for root in $ordered_roots; do
-              if printf ' %s ' "$level_roots" | grep -q "$root"; then
-                [ "$first_root" = "true" ] || execution_levels_json="${execution_levels_json},"\
+              if printf ' %s ' "$level_roots" | grep -q " $root "; then
+                if [ "$first_root" != "true" ]; then
+                  execution_levels_json="${execution_levels_json},"
+                fi
                 execution_levels_json="${execution_levels_json}\"${root}\""
-                first_root="false" 
+                first_root="false"
               fi
             done
             execution_levels_json="${execution_levels_json}]"
@@ -831,7 +852,14 @@ jobs:
           services_json="["
           first="true"
           for svc in auth-service cart-service; do
-            if grep -q "^services/${svc}/" /tmp/changed_files.txt; then
+            namespace="${svc%-service}"
+
+            # A shared chart change affects both backend releases. A values
+            # change affects only the matching service. Service source changes
+            # continue to trigger only their own image build/deployment.
+            if grep -q "^services/${svc}/" /tmp/changed_files.txt \
+              || grep -q '^helm/common-chart/' /tmp/changed_files.txt \
+              || grep -q "^helm/values/${namespace}/" /tmp/changed_files.txt; then
               [ "$first" = "true" ] || services_json="${services_json},"
               services_json="${services_json}\"${svc}\""
               first="false"

@@ -1,5 +1,8 @@
 name: Backend Services (auth-service / cart-service)
 
+# Invoked by pipeline.yml for push/PR/tag events, or run directly with workflow_dispatch.
+# workflow_call keeps this stage reusable without duplicating automatic runs.
+
 # Trigger rules (same shape as infra.yml, for consistency):
 # PR: feature -> dev/main  => build only  (validate the Dockerfile
 #                             builds - no push, no AWS creds needed
@@ -27,32 +30,48 @@ name: Backend Services (auth-service / cart-service)
 # (from reusable-workflow.yml) already only lists services that actually
 # changed, so tha matrix strategy naturally deploy only what's needed.
 #
-# Rollback uses `helm upgrade --atomic -wait` rather than a hand-rolled
-# `kubectl rollout status ` + `helm rollback` - Helm's own atomaic flag
-# already waits for the rollout and automatically rolls back to the
-# previous release on failure, using better-tested logic than a custom
-# script would.
+# Failed Helm upgrades use `--atomic`, which automatically restores the
+# previous release when the rollout itself fails. For a deployment that
+# succeeds but later causes application problems, use backend_rollback.yml.
+# That manual workflow restores a selected Helm revision; it does not undo
+# database migrations.
 #
-# NOTE ON TRIGGERS: deliberately no `paths:` filter, same reasoning as 
-# infra.yml - a path filter could silently skip reusable-workflow.yml's
-# tag validation on a tag push that happens not to touch services/**.
-# `detect` is cheap and has_backend_changes (real git diff) gates the
-# expensive jobs below.
+# NOTE ON TRIGGERS: automatic push/PR/tag events are centralized in
+# pipeline.yml, which deliberately has no `paths:` filter. This ensures
+# detection and tag validation still run when a release tag does not
+# coincide with a change under services/**. Detection gates expensive jobs.
+
 
 on:
-  pull_request:
-    branches: [dev, main]
-  push:
-    branches: [dev, main]
-    tags:
-      - "v*"
+  workflow_call:
+    inputs:
+      requested_environment:
+        description: "Target environment for a manual deployment (dev or prod)"
+        required: false
+        type: string
+      since_sha:
+        description: "Optional baseline commit SHA for a scoped dev run"
+        required: false
+        type: string
+      deployment_sha:
+        description: "Optional commit SHA to deploy"
+        required: false
+        type: string
+      deployment_tag:
+        description: "Production release tag to deploy"
+        required: false
+        type: string
+      since_tag:
+        description: "Optional previous production tag for comparison"
+        required: false
+        type: string
   workflow_dispatch:
     inputs:
       requested_environment:
         description: "Target environment (dev or prod)"
         required: true
         type: choice
-        options: [dev, prod] 
+        options: [dev, prod]
       since_sha:
         description: "[dev only] Optional baseline commit SHA to diff against"
         required: false
@@ -326,8 +345,8 @@ jobs:
               
               if aws ecr batch-get-image \
                 --repository-name "${REPO_NAME}" \
-                --image-ids imageTag-"${IMAGE_TAG}" \
-                --query 'images[0].imageID.imageDigest' \
+                --image-ids imageTag="${IMAGE_TAG}" \
+                --query 'images[0].imageId.imageDigest' \
                 --output text | grep -qv '^None$'; then
 
                 echo "Image already exist in in ECR:"
@@ -392,6 +411,47 @@ jobs:
         with:
           version: v3.19.0
       
+      # ================================================================
+      # SYNC RUNTIME SECRETS BEFORE DATABASE MIGRATIONS
+      #
+      # On a first deployment the app Helm release (which normally creates
+      # the ExternalSecret) has not run yet. Render/apply only that resource,
+      # wait until ESO reports it Ready, and verify its target Secret exists.
+      # The Helm ownership annotations in the template let the later full
+      # Helm release manage the same ExternalSecret without an ownership error.
+      # ================================================================
+      - name: Ensure backend ExternalSecrets are synced before migrations
+        env:
+          SERVICES_JSON: ${{ needs.detect.outputs.changed_backend_services }}
+          ENVIRONMENT: ${{ needs.detect.outputs.environment }}
+        run: |
+          set -euo pipefail
+
+          mapfile -t SERVICES < <(jq -r '.[]' <<< "$SERVICES_JSON")
+
+          for SERVICE in "${SERVICES[@]}"; do
+            NAMESPACE="${SERVICE%-service}"
+            VALUES_FILE="helm/values/${NAMESPACE}/values-${ENVIRONMENT}.yaml"
+
+            echo "Applying the ExternalSecret for ${NAMESPACE} before migration."
+
+            helm template "$NAMESPACE" helm/common-chart \
+              --namespace "$NAMESPACE" \
+              -f helm/common-chart/values.yaml \
+              -f "$VALUES_FILE" \
+              --show-only templates/externalsecret.yaml \
+              | kubectl apply --namespace "$NAMESPACE" -f -
+
+            kubectl wait \
+              --for=condition=Ready \
+              "externalsecret/${NAMESPACE}" \
+              --namespace "$NAMESPACE" \
+              --timeout=5m
+
+            kubectl get secret "$NAMESPACE" --namespace "$NAMESPACE" >/dev/null
+            echo "Runtime Secret is ready for ${NAMESPACE}."
+          done
+    
       # ================================================================
       # DATABASE MIGRATIONS
       #
@@ -482,7 +542,7 @@ jobs:
                       envFrom:
                         - secretRef:
                             name: ${NAMESPACE}
-            EOF
+          EOF
 
             if ! kubectl wait \
               --for=condition=complete \

@@ -1,0 +1,89 @@
+name: Vauras deployment pipeline
+
+# The only automatic entry point for the ordered deployment flow.
+# Pull requests validate; pushes to dev deploy dev; version tags deploy prod.
+# Individual stage workflows remain manually runnable via workflow_dispatch.
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      requested_environment:
+        description: "Target environment (dev or prod)"
+        required: true
+        type: choice
+        options: [dev, prod]
+      since_sha:
+        description: "[dev only] Optional baseline commit SHA to diff against"
+        required: false
+        type: string
+      deployment_sha:
+        description: "[dev only] Optional commit SHA to deploy"
+        required: false
+        type: string
+      deployment_tag:
+        description: "[prod only] Production release tag to deploy, e.g. v2.3.0"
+        required: false
+        type: string
+      since_tag:
+        description: "[prod only] Optional production release tag to compare against"
+        required: false
+        type: string
+
+# Permissions are bounded by this caller and then narrowed per called stage.
+permissions:
+  contents: read
+  pull-requests: write
+  id-token: write
+
+jobs:
+  infrastructure:
+    name: Infrastructure (Terraform)
+    uses: ./.github/workflows/infra.yml
+    with:
+      requested_environment: ${{ inputs.requested_environment }}
+      since_sha: ${{ inputs.since_sha }}
+      deployment_sha: ${{ inputs.deployment_sha }}
+      deployment_tag: ${{ inputs.deployment_tag }}
+      since_tag: ${{ inputs.since_tag }}
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+
+  backend:
+    name: Backend services
+    needs: infrastructure
+    if: ${{ needs.infrastructure.result == 'success' }}
+    uses: ./.github/workflows/backend.yml
+    with:
+      requested_environment: ${{ inputs.requested_environment }}
+      since_sha: ${{ inputs.since_sha }}
+      deployment_sha: ${{ inputs.deployment_sha }}
+      deployment_tag: ${{ inputs.deployment_tag }}
+      since_tag: ${{ inputs.since_tag }}
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write
+
+  frontend:
+    name: Frontend
+    needs: backend
+    if: ${{ needs.backend.result == 'success' }}
+    uses: ./.github/workflows/frontend.yml
+    with:
+      requested_environment: ${{ inputs.requested_environment }}
+      since_sha: ${{ inputs.since_sha }}
+      deployment_sha: ${{ inputs.deployment_sha }}
+      deployment_tag: ${{ inputs.deployment_tag }}
+      since_tag: ${{ inputs.since_tag }}
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write

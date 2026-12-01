@@ -30,3 +30,8 @@ variable "max_size" {
   type = number
 }
 
+variable "cluster_endpoint_public_access_cidrs" {
+  description = "CIDR ranges allowed to reach the public EKS API endpoint. Development currently allows GitHub-hosted runners; restrict before production."
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+}

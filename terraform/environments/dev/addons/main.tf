@@ -26,10 +26,10 @@ locals {
 
 
 # READING REMOTE STATE OF SECRETS-MANAGER
-# (needed to scope ESO's IAM policy to the actual app-secrets ARN,
-# rather than a string-constructed guess - also signals the real
-# addons-depends-on-secrets-manager relationship to infra.yml's
-# dependency-level detection)
+# (needed to scope ESO's IAM policy to the actual app-secrets and
+# Alertmanager notification secret ARNs, rather than string-constructed
+# guesses - also signals the real addons-depends-on-secrets-manager
+# relationship to infra.yml's dependency-level detection)
 
 data "terraform_remote_state" "secrets_manager" {
 
@@ -63,6 +63,8 @@ module "addons" {
   domain_name = var.domain_name
 
   app_secret_arn = data.terraform_remote_state.secrets_manager.outputs.secret_arn
+
+  notification_secret_arn = data.terraform_remote_state.secrets_manager.outputs.alertmanager_notification_secret_arn
 }
 
 
@@ -108,7 +110,7 @@ resource "kubernetes_namespace_v1" "app" {
 
 resource "kubernetes_role_v1" "backend_deployer" {
 
-  for_each = roset(var.app_namespaces)
+  for_each = toset(var.app_namespaces)
 
   metadata {
     name      = "backend-deployer"
@@ -232,7 +234,27 @@ resource "kubernetes_role_v1" "backend_deployer" {
     ]
   }
 
-    rule {
+  rule {
+    api_groups = [
+      "monitoring.coreos.com"
+    ]
+
+    resources = [
+      "servicemonitors"
+    ]
+
+    verbs = [
+      "get",
+      "list",
+      "watch",
+      "create",
+      "update",
+      "patch",
+      "delete"
+    ]
+  }
+
+  rule {
     api_groups = ["batch"]
     resources  = ["jobs"]
     verbs      = [
@@ -478,86 +500,43 @@ resource "helm_release" "external_dns" {
 
 }
 
-# (EXTERNAL SECRETS OPERATOR HELM CHART )
-
-resource "helm_release" "external_secrets" {
-
-  name = "external-secrets"
-
-  repository = "https://charts.external-secrets.io"
-
-  chart = "external-secrets"
-
-  version = "2.8.0"
-
-  namespace = "kube-system"
+# -----------------------------------------------------------------------------
+# CloudWatch application log collection (Fluent Bit DaemonSet).
+# The EKS module creates the log group and grants the node role scoped write access.
+resource "helm_release" "aws_for_fluent_bit" {
+  name       = "aws-for-fluent-bit"
+  repository = "https://aws.github.io/eks-charts"
+  chart      = "aws-for-fluent-bit"
+  version    = "0.1.36"
+  namespace  = "kube-system"
 
   create_namespace = false
+  atomic           = true
+  cleanup_on_fail  = true
+  timeout          = 600
 
   set {
-    name = "installCRDs"
-
-    value = true
+    name  = "cloudWatch.enabled"
+    value = "true"
   }
-
   set {
-    name = "serviceAccount.create"
-
-    value = true
+    name  = "cloudWatch.region"
+    value = var.aws_region
   }
-
   set {
-    name = "serviceAccount.name"
-
-    value = "external-secrets"
+    name  = "cloudWatch.logGroupName"
+    value = "/aws/eks/${data.terraform_remote_state.eks.outputs.cluster_name}/application"
   }
-
   set {
-    name = "serviceAccount.annotations.eks\\.amazonaws\\.com/role-arn"
-
-    value = module.addons.external_secrets_role_arn
+    name  = "cloudWatch.logStreamPrefix"
+    value = "from-fluent-bit-"
+  }
+  set {
+    name  = "cloudWatch.autoCreateGroup"
+    value = "false"
   }
 
   depends_on = [module.addons]
 }
 
-# ONE cluster-wide SecretStore, not one per namespace - both auth and
-# cart use the identical AWS backend connection (same ESO role, same
-# region), so there's nothing to gain from duplicating this per
-# namespace. Referenced by an ExternalSecret in each service's own
-# namespace (see helm/common-chart/templates/externalsecret.yaml).
-
-
-resource "kubernetes_manifest" "cluster_secret_store" {
-
-  manifest = {
-    apiVersion = "external-secrets.io/v1"
-    kind       = "ClusterSecretStore"
-
-    metadata = {
-      name = "clusters-secret-store"
-    }
-
-    spec = {
-      provider = {
-        aws = {
-          service = "SecretManager"
-          region  = var.aws_region
-
-          auth = {
-            jwt = {
-              serviceAccountRef = {
-                name      = "external-secrets"
-                namespace = "kube-system"
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-
-  # the ClusterSecretStore CRD only exists once ESO's Helm release has
-  # installed it - applying this before that would fail
-  depends_on = [helm_release.external_secrets]
-}
+# -----------------------------------------------------------------------------

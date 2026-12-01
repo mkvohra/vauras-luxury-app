@@ -42,3 +42,8 @@ variable "min_size" {
 variable "max_size" {
   type = number
 }
+
+variable "cluster_endpoint_public_access_cidrs" {
+  description = "IPv4 CIDR ranges allowed to reach the public EKS Kubernetes API endpoint. Restrict this before production."
+  type = list(string)
+}

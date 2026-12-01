@@ -1,3 +1,26 @@
+# CloudWatch log groups are explicitly managed so retention is predictable.
+# EKS writes control-plane logs to the first group; Fluent Bit writes app logs to the second.
+resource "aws_cloudwatch_log_group" "control_plane" {
+  name              = "/aws/eks/${var.cluster_name}/cluster"
+  retention_in_days = 7
+
+  tags = {
+    Project     = var.project_name
+    Environment = var.environment
+  }
+}
+
+resource "aws_cloudwatch_log_group" "application" {
+  name              = "/aws/eks/${var.cluster_name}/application"
+  retention_in_days = 7
+
+  tags = {
+    Project     = var.project_name
+    Environment = var.environment
+  }
+}
+
+
 #EKS CLUSTER IAM ROLE (used by eks control plane itself)
 
 #EKS CLUSTER TRUST POLICY
@@ -49,6 +72,7 @@ resource "aws_eks_cluster" "this" {
 
     endpoint_private_access = true
     endpoint_public_access  = true
+    public_access_cidrs     = var.cluster_endpoint_public_access_cidrs
 
   }
 
@@ -59,8 +83,17 @@ resource "aws_eks_cluster" "this" {
     bootstrap_cluster_creator_admin_permissions = true
   }
 
+
+  logging {
+    cluster_logging {
+      enabled_cluster_log_types = ["api", "audit", "authenticator", "controllerManager", "scheduler"]
+    }
+  }
+
+
   depends_on = [
-    aws_iam_role_policy_attachment.eks_cluster_policy
+    aws_iam_role_policy_attachment.eks_cluster_policy,
+    aws_cloudwatch_log_group.control_plane
   ]
 
   tags = {
@@ -96,6 +129,28 @@ resource "aws_iam_role" "node_role" {
   name = "${var.project_name}-${var.environment}-eks-node-role"
 
   assume_role_policy = data.aws_iam_policy_document.node_assume_role.json
+}
+
+#----------------------------------------------------------------------------------------
+
+# Fluent Bit runs on the worker nodes and uses the node role to publish
+# application container logs. Permissions are scoped to this cluster's app log group.
+data "aws_iam_policy_document" "node_cloudwatch_logs" {
+  statement {
+    sid = "WriteApplicationLogs"
+    actions = [
+      "logs:CreateLogStream",
+      "logs:PutLogEvents",
+      "logs:DescribeLogStreams"
+    ]
+    resources = ["${aws_cloudwatch_log_group.application.arn}:*"]
+  }
+}
+
+resource "aws_iam_role_policy" "node_cloudwatch_logs" {
+  name   = "${var.project_name}-${var.environment}-application-logs"
+  role   = aws_iam_role.node_role.id
+  policy = data.aws_iam_policy_document.node_cloudwatch_logs.json
 }
 
 #----------------------------------------------------------------------------------------
@@ -159,7 +214,8 @@ resource "aws_eks_node_group" "this" {
 
     aws_iam_role_policy_attachment.worker_node_policy,
     aws_iam_role_policy_attachment.ecr_readonly,
-    aws_iam_role_policy_attachment.cni_policy
+    aws_iam_role_policy_attachment.cni_policy,
+    aws_iam_role_policy.node_cloudwatch_logs
   ]
 
   tags = {
@@ -167,6 +223,30 @@ resource "aws_eks_node_group" "this" {
     Environment = var.environment
   }
 }
+
+# EKS managed-node-group tags do not automatically become Auto Scaling Group
+# discovery tags. Cluster Autoscaler discovers the backing ASG by these tags.
+resource "aws_autoscaling_group_tag" "cluster_autoscaler_enabled" {
+  autoscaling_group_name = aws_eks_node_group.this.resources[0].autoscaling_groups[0].name
+
+  tag {
+    key                 = "k8s.io/cluster-autoscaler/enabled"
+    value               = "true"
+    propagate_at_launch = false
+  }
+}
+
+resource "aws_autoscaling_group_tag" "cluster_autoscaler_cluster" {
+  autoscaling_group_name = aws_eks_node_group.this.resources[0].autoscaling_groups[0].name
+
+  tag {
+    key                 = "k8s.io/cluster-autoscaler/${var.cluster_name}"
+    value               = "owned"
+    propagate_at_launch = false
+  }
+}
+
+
 
 #--------------------------------------------------------------------------
 

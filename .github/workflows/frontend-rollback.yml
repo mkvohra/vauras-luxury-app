@@ -76,6 +76,7 @@ jobs:
 
     with:
       requested_environment: ${{ inputs.requested_environment }}
+      rollback_mode: true
 
 
   # ===================================================================

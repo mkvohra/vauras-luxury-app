@@ -92,6 +92,10 @@ data "aws_iam_policy_document" "terraform_permissions" {
       "iam:CreateRole",
       "iam:DeleteRole",
       "iam:GetRole",
+      "iam:GetPolicy",
+      "iam:GetPolicyVersion",
+      "iam:ListPolicyVersions",
+      "iam:ListOpenIDConnectProviders",
       "iam:PassRole",
       "iam:AttachRolePolicy",
       "iam:DetachRolePolicy",
@@ -105,6 +109,23 @@ data "aws_iam_policy_document" "terraform_permissions" {
       "iam:DeletePolicy",
       "iam:CreateOpenIDConnectProvider",
       "iam:GetOpenIDConnectProvider"
+    ]
+    resources = ["*"]
+  }
+
+
+  statement {
+    # Terraform creates and manages the EKS control-plane and application log groups.
+    sid = "CloudWatchLogGroupManagement"
+    actions = [
+      "logs:CreateLogGroup",
+      "logs:DeleteLogGroup",
+      "logs:DescribeLogGroups",
+      "logs:PutRetentionPolicy",
+      "logs:DeleteRetentionPolicy",
+      "logs:TagResource",
+      "logs:UntagResource",
+      "logs:ListTagsForResource"
     ]
     resources = ["*"]
   }
@@ -127,6 +148,7 @@ data "aws_iam_policy_document" "terraform_permissions" {
     #access to acquire/release the state lock during apply 
     sid = "StateLockAccess"
     actions = [
+      "dynamodb:DescribeTable",
       "dynamodb:GetItem",
       "dynamodb:PutItem",
       "dynamodb:DeleteItem"
@@ -326,6 +348,7 @@ data "aws_iam_policy_document" "terraform_plan_permissions" {
     #is a backend-locking requirement, not scope creep.
     sid = "StateLockAccess"
     actions = [
+      "dynamodb:DescribeTable",
       "dynamodb:GetItem",
       "dynamodb:PutItem",
       "dynamodb:DeleteItem"
@@ -379,7 +402,8 @@ data "aws_iam_policy_document" "deployment_permissions" {
       "ecr:CompleteLayerUpload",
       "ecr:UploadLayerPart",
       "ecr:InitiateLayerUpload",
-      "ecr:PutImage"
+      "ecr:PutImage",
+      "ecr:BatchGetImage"
     ]
     resources = [
       for repo in var.ecr_repositories :
@@ -523,6 +547,26 @@ resource "aws_eks_access_policy_association" "terraform_plan_view" {
   ]
 }
 
+# AmazonEKSViewPolicy intentionally excludes Kubernetes Secrets. Terraform's
+# Kubernetes provider must read existing Secrets (for example the Grafana
+# admin Secret) during refresh/plan, so grant the plan role the separate,
+# read-only SecretReader policy as well.
+resource "aws_eks_access_policy_association" "terraform_plan_secret_reader" {
+  cluster_name  = var.cluster_name
+  principal_arn = aws_iam_role.terraform_plan.arn
+  policy_arn    = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSSecretReaderPolicy"
+
+  access_scope {
+    type = "namespace"
+    namespaces = [
+      "kube-system",
+      "observability"
+    ]
+  }
+
+  depends_on = [aws_eks_access_entry.terraform_plan]
+}
+
 #=================================================================================================================================================================
 #FRONTEND ROLE - used by frontend.yml
 #Narrow: Only sync THIS environment's frontend bucket, Invalidate Cloudfront.
@@ -650,7 +694,8 @@ data "aws_iam_policy_document" "frontend_permissions" {
 
     actions = [
       "s3:PutObject",
-      "s3:DeleteObject"
+      "s3:DeleteObject",
+      "s3:GetObject"
     ]
 
     resources = [

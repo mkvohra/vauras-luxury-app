@@ -1,0 +1,120 @@
+name: Backend rollback
+
+# Manual recovery for a previously successful Helm release.
+# This rolls back the Kubernetes release only; it does not reverse DB migrations.
+
+on:
+  workflow_dispatch:
+    inputs:
+      requested_environment:
+        description: "Environment to roll back (dev or prod)"
+        required: true
+        type: choice
+        options: [dev, prod]
+      service:
+        description: "Backend service to roll back"
+        required: true
+        type: choice
+        options: [auth-service, cart-service]
+      target_revision:
+        description: "Known-good Helm revision to restore; leave blank to inspect history only"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  detect:
+    uses: ./.github/workflows/reusable-workflow.yml
+    with:
+      requested_environment: ${{ inputs.requested_environment }}
+      rollback_mode: true
+    permissions:
+      contents: read
+      pull-requests: read
+
+  rollback:
+    name: Roll back ${{ inputs.service }} in ${{ inputs.requested_environment }}
+    needs: detect
+    runs-on: ubuntu-latest
+    environment: ${{ needs.detect.outputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: backend-deploy-${{ needs.detect.outputs.environment }}
+      cancel-in-progress: false
+
+    steps:
+      - name: Configure AWS credentials (deployment role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ needs.detect.outputs.deployment_role_arn }}
+          aws-region: ${{ needs.detect.outputs.aws_region }}
+
+      - name: Configure kubeconfig
+        run: |
+          set -euo pipefail
+          aws eks update-kubeconfig \
+            --name "${{ needs.detect.outputs.eks_cluster_name }}" \
+            --region "${{ needs.detect.outputs.aws_region }}"
+
+      - name: Setup Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+
+      - name: Validate rollback revision when supplied
+        env:
+          TARGET_REVISION: ${{ inputs.target_revision }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TARGET_REVISION" ]; then
+            echo "No target revision supplied; this run will display history only."
+            exit 0
+          fi
+          if [[ ! "$TARGET_REVISION" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::target_revision must be a positive integer."
+            exit 1
+          fi
+
+      - name: Show release history and roll back
+        env:
+          SERVICE: ${{ inputs.service }}
+          TARGET_REVISION: ${{ inputs.target_revision }}
+        run: |
+          set -euo pipefail
+
+          case "$SERVICE" in
+            auth-service) NAMESPACE="auth" ;;
+            cart-service) NAMESPACE="cart" ;;
+            *) echo "::error::Unsupported backend service: $SERVICE"; exit 1 ;;
+          esac
+
+          echo "## Backend rollback" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Environment: ${{ needs.detect.outputs.environment }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Service: $SERVICE" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Helm release / namespace: $NAMESPACE" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Target revision: ${TARGET_REVISION:-history only (no rollback)}" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Release history before rollback" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          helm history "$NAMESPACE" --namespace "$NAMESPACE" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -z "$TARGET_REVISION" ]; then
+            echo "History-only run: no rollback was performed."
+            exit 0
+          fi
+
+          helm rollback "$NAMESPACE" "$TARGET_REVISION" \
+            --namespace "$NAMESPACE" \
+            --wait \
+            --timeout 5m
+
+          helm status "$NAMESPACE" --namespace "$NAMESPACE"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Rollback completed. Database schema/data were not rolled back." >> "$GITHUB_STEP_SUMMARY"

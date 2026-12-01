@@ -30,6 +30,8 @@ module "eks" {
 
   cluster_version = var.cluster_version
 
+  cluster_endpoint_public_access_cidrs = var.cluster_endpoint_public_access_cidrs
+
   vpc_id = data.terraform_remote_state.vpc.outputs.vpc_id
 
   private_subnet_ids = data.terraform_remote_state.vpc.outputs.private_subnet_ids

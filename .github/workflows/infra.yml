@@ -1,5 +1,8 @@
 name: infrastructure (Terraform)
 
+# Invoked by pipeline.yml for push/PR/tag events, or run directly with workflow_dispatch.
+# workflow_call keeps this stage reusable without duplicating automatic runs.
+
 # Trigger rules (agreed design):
 #   PR: feature -> dev        => plan (directly changed roots only, review)
 #   push (merge): -> dev      => plan (review) + apply (dependency levels, manual approval)
@@ -17,12 +20,14 @@ name: infrastructure (Terraform)
 #   artifact.
 #
 #   `apply` is a single deployment job, gated by the protected dev/prod
-#   GitHub Environment. It does NOT consume anything `plan` produced -
-#   it depends only on `detect`, and does its own fresh plan immediately
-#   before applying each dependency level:
+#   GitHub Environment.
 #
-#     plan all roots in level -> if all succeed -> apply all roots in
-#     level -> wait for every apply -> next level
+#   It depends on both `detect` and `plan`, so the review plan must
+#   complete successfully before apply starts.
+#
+#   The apply job does not consume a saved plan artifact.
+#   It generates a fresh Terraform plan immediately before applying
+#   each dependency level.
 #
 #   Roots within one level run in parallel via backgrounded bash
 #   processes (this is what actually solves GitHub Actions' static-job-
@@ -39,32 +44,45 @@ name: infrastructure (Terraform)
 # dev/prod GitHub Environment, so `plan` never waits on the
 # required-reviewers approval that's meant to gate `apply` only.
 #
-# NOTE ON OVERLAP: for deployment-triggered runs (push-to-dev, tag,
-# workflow_dispatch), `plan` and `apply` both become eligible from the
-# same `detect` output and are NOT ordered against each other (apply
-# only needs detect, not plan) - they can run concurrently. `plan` only
-# plans directly-changed roots while `apply` re-plans+applies the full
-# impacted set per level, so there is some redundant read-only work
-# against the same roots in that window. Read-only plan calls against a
-# root already being applied can occasionally hit a transient
-# "state locked" error from the other side - Terraform surfaces this
-# clearly and it is not a correctness risk, just a possible noisy
-# retry-worthy failure in the review job during that overlap.
+# NOTE ON EXECUTION ORDER:
+# For deployment-triggered runs, the review `plan` job completes
+# before the `apply` job begins because apply has `needs: [detect, plan]`.
 #
-# NOTE ON TRIGGERS: deliberately no `paths:` filter - see
-# reusable-workflow.yml's tag validation, which must run for every tag
-# regardless of whether it happens to also touch terraform/**. `detect`
-# is cheap (no AWS calls) and has_infra_changes (real git diff) gates
-# the expensive jobs below.
+# The apply job then performs its own fresh plan and apply operations
+# for each dependency level.
+#
+# The review plan and deployment plan are separate operations.
+# No saved plan artifact is passed between them.
+#
+# NOTE ON TRIGGERS: automatic push/PR/tag events are centralized in
+# pipeline.yml, which deliberately has no `paths:` filter. This ensures
+# tag validation runs even when a release tag does not coincide with a
+# change under terraform/**. Detection gates the expensive Terraform jobs.
 
 
 on:
-  pull_request:
-    branches: [dev, main]
-  push:
-    branches: [dev, main]
-    tags:
-      - "v*"
+  workflow_call:
+    inputs:
+      requested_environment:
+        description: "Target environment for a manual deployment (dev or prod)"
+        required: false
+        type: string
+      since_sha:
+        description: "Optional baseline commit SHA for a scoped dev run"
+        required: false
+        type: string
+      deployment_sha:
+        description: "Optional commit SHA to deploy"
+        required: false
+        type: string
+      deployment_tag:
+        description: "Production release tag to deploy"
+        required: false
+        type: string
+      since_tag:
+        description: "Optional previous production tag for comparison"
+        required: false
+        type: string
   workflow_dispatch:
     inputs:
       requested_environment:
@@ -233,10 +251,16 @@ jobs:
               terraform validate \
                 -no-color
                 
-              terraform plan \
-                -input=false \
-                -no-color \
-                -var-file=../terraform.tfvars  
+              if [ "$root" = "observability" ]; then
+                echo "Skipping review-stage terraform plan for observability: its kubernetes_manifest resources require ESO CRDs installed by the earlier external-secrets dependency stage. The deployment job will run a fresh plan after that stage succeeds."
+              elif [ "$root" = "addons" ]; then
+                echo "Skipping review-stage terraform plan for addons: the plan-only role does not have the required Kubernetes RBAC read permissions for the managed Roles and RoleBindings. The deployment job will run a fresh plan using the Terraform execution role."  
+              else
+                terraform plan \
+                  -input=false \
+                  -no-color \
+                  -var-file=../terraform.tfvars
+              fi
             ) > "/tmp/plan_output_${root}.txt" 2>&1
 
             root_exit=$?
@@ -397,6 +421,29 @@ jobs:
 
               (
                 set -euo pipefail
+
+                # The Secrets Manager root creates the Alertmanager secret
+                # container without a value so credentials never enter Terraform
+                # state. Stop before addons until the user has populated the JSON
+                # secret in AWS Secrets Manager; the addons root then grants ESO
+                # read access to that exact secret.
+                if [ "$root" = "addons" ]; then
+                  secret_root="terraform/environments/${ENVIRONMENT}/secrets-manager"
+                  notification_secret_name="$(terraform -chdir="$secret_root" output -raw alertmanager_notification_secret_name)"
+                  version_stages="$(aws secretsmanager describe-secret \
+                    --secret-id "$notification_secret_name" \
+                    --query 'VersionIdsToStages' \
+                    --output json)"
+
+                  if ! jq -e '(. // {}) | to_entries | any(.value | index("AWSCURRENT"))' \
+                    <<< "$version_stages" >/dev/null; then
+                    echo "::error::Populate the Alertmanager notification secret before the addons stage."
+                    echo "Create an AWSCURRENT JSON version in AWS Secrets Manager: ${notification_secret_name}"
+                    echo 'Required JSON keys: "smtp-password" and "slack-webhook-url".'
+                    echo "After saving the secret value, rerun this infrastructure workflow."
+                    exit 1
+                  fi
+                fi
 
                 dir="terraform/environments/${ENVIRONMENT}/${root}"
 
